@@ -710,40 +710,60 @@ Future<void> showDebtOrdersPaymentDialog({
             ),
           ),
           actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(ctx),
-              child: const Text('Hủy'),
-            ),
-            if (!isCustomer && contactImage != null)
-              OutlinedButton.icon(
-                onPressed: () => _showSupplierQrDialog(context, contactName, contactImage),
-                icon: const Icon(Icons.qr_code_2, size: 16),
-                label: const Text('Xem QR'),
+          Row(
+            children: [
+              Expanded(
+                child: ElevatedButton(
+                  onPressed: () => Navigator.pop(ctx),
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: const Color(0xFFFEE2E2),
+                    foregroundColor: const Color(0xFFB91C1C),
+                    elevation: 0,
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                  ),
+                  child: const Text('Hủy', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600)),
+                ),
               ),
-            if (selected.isNotEmpty)
-              FilledButton.icon(
-                onPressed: () async {
-                  Navigator.pop(ctx);
-                  // Chọn hình thức thanh toán
-                  final method = await _askPaymentMethod(context);
-                  if (method != null) {
-                    await _paySelectedOrders(
-                      context: context,
-                      debts: debts,
-                      orderItems: orderItems,
-                      selectedIndices: selected,
-                      paymentMethod: method,
-                      isCustomer: isCustomer,
-                      contactName: contactName,
-                    );
-                  }
-                },
-                icon: const Icon(Icons.payments, size: 16),
-                label: const Text('Thanh toán'),
-              ),
-          ],
-        );
-      },
+              if (!isCustomer && contactImage != null) ...[
+                const SizedBox(width: 10),
+                Expanded(
+                  child: OutlinedButton.icon(
+                    onPressed: () => _showSupplierQrDialog(context, contactName, contactImage),
+                    icon: const Icon(Icons.qr_code_2, size: 16),
+                    label: const Text('Xem QR'),
+                  ),
+                ),
+              ],
+              if (selected.isNotEmpty) ...[
+                const SizedBox(width: 10),
+                Expanded(
+                  child: FilledButton.icon(
+                    onPressed: () async {
+                      Navigator.pop(ctx);
+                      // Chọn hình thức thanh toán
+                      final method = await _askPaymentMethod(context);
+                      if (method != null) {
+                        await _paySelectedOrders(
+                          context: context,
+                          debts: debts,
+                          orderItems: orderItems,
+                          selectedIndices: selected,
+                          paymentMethod: method,
+                          isCustomer: isCustomer,
+                          contactName: contactName,
+                        );
+                      }
+                    },
+                    icon: const Icon(Icons.payments, size: 16),
+                    label: const Text('Thanh toán'),
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ],
+      );
+    },
     ),
   );
 }
@@ -756,9 +776,26 @@ Future<String?> _askPaymentMethod(BuildContext context) {
       title: const Text('Hình thức thanh toán'),
       content: const Text('Thanh toán bằng?'),
       actions: [
-        TextButton(onPressed: () => Navigator.pop(ctx, 'cash'), child: const Text('Tiền mặt')),
-        TextButton(onPressed: () => Navigator.pop(ctx, 'transfer'), child: const Text('Chuyển khoản')),
-        TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Hủy')),
+        Row(
+          children: [
+            Expanded(
+              child: ElevatedButton(
+                onPressed: () => Navigator.pop(ctx),
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: const Color(0xFFFEE2E2),
+                  foregroundColor: const Color(0xFFB91C1C),
+                  elevation: 0,
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                ),
+                child: const Text('Hủy', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600)),
+              ),
+            ),
+            const SizedBox(width: 10),
+            Expanded(child: TextButton(onPressed: () => Navigator.pop(ctx, 'cash'), child: const Text('Tiền mặt'))),
+            const SizedBox(width: 10),
+            Expanded(child: TextButton(onPressed: () => Navigator.pop(ctx, 'transfer'), child: const Text('Chuyển khoản'))),
+          ],
+        ),
       ],
     ),
   );

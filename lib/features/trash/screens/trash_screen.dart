@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import '../../../core/app_toast.dart';
 import '../../../core/supabase_service.dart';
+import '../../../widgets/dialog_action_row.dart';
 import '../../../widgets/realtime_stream_view.dart';
 
 final _dateFmt = DateFormat('dd/MM/yyyy HH:mm');
@@ -94,11 +95,13 @@ class _TrashScreenState extends State<TrashScreen> {
         title: const Text('Xóa vĩnh viễn?'),
         content: const Text('Bản ghi này sẽ bị xóa hoàn toàn và không thể khôi phục.'),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Hủy')),
-          FilledButton(
-            style: FilledButton.styleFrom(backgroundColor: Colors.red),
-            onPressed: () => Navigator.pop(ctx, true),
-            child: const Text('Xóa vĩnh viễn'),
+          DialogActionRow(
+            onCancel: () => Navigator.pop(ctx, false),
+            primaryButton: FilledButton(
+              style: FilledButton.styleFrom(backgroundColor: Colors.red),
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('Xóa vĩnh viễn'),
+            ),
           ),
         ],
       ),
@@ -188,11 +191,13 @@ class _TrashScreenState extends State<TrashScreen> {
         title: const Text('Xóa vĩnh viễn?'),
         content: Text('${selected.length} bản ghi sẽ bị xóa hoàn toàn và không thể khôi phục.'),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Hủy')),
-          FilledButton(
-            style: FilledButton.styleFrom(backgroundColor: Colors.red),
-            onPressed: () => Navigator.pop(ctx, true),
-            child: const Text('Xóa vĩnh viễn'),
+          DialogActionRow(
+            onCancel: () => Navigator.pop(ctx, false),
+            primaryButton: FilledButton(
+              style: FilledButton.styleFrom(backgroundColor: Colors.red),
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('Xóa vĩnh viễn'),
+            ),
           ),
         ],
       ),

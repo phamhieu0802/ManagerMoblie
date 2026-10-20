@@ -337,11 +337,13 @@ class _ManageEmployeesScreenState extends State<ManageEmployeesScreen> {
         title: const Text('Xóa nhân viên?'),
         content: Text('${p.fullName} sẽ bị vô hiệu hóa và không thể đăng nhập.'),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Hủy')),
-          TextButton(
-            onPressed: () => Navigator.pop(ctx, true),
-            style: TextButton.styleFrom(foregroundColor: Colors.red),
-            child: const Text('Xóa'),
+          DialogActionRow(
+            onCancel: () => Navigator.pop(ctx, false),
+            primaryButton: TextButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              style: TextButton.styleFrom(foregroundColor: Colors.red),
+              child: const Text('Xóa'),
+            ),
           ),
         ],
       ),

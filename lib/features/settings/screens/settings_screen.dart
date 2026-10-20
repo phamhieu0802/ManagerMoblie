@@ -21,6 +21,7 @@ import '../controllers/settings_controller.dart';
 import 'app_info_screen.dart';
 import 'backup_screen.dart';
 import 'discord_settings_screen.dart';
+import 'fcm_guard_screen.dart';
 import 'log_screen.dart';
 import 'printer_settings_screen.dart';
 
@@ -64,6 +65,13 @@ class SettingsScreen extends ConsumerWidget {
           // ghi nhớ kích thước cửa sổ).
           if (!kIsWeb && Platform.isWindows) ...[
             const _WindowsAppTile(),
+            const Divider(),
+          ],
+
+          // Trợ lý thông báo (FCM Guard) — chỉ Android, giúp app không bị hệ
+          // điều hành kill nền (Honor MagicOS, Xiaomi, Oppo...).
+          if (!kIsWeb && Platform.isAndroid) ...[
+            const _FcmGuardTile(),
             const Divider(),
           ],
 
@@ -191,6 +199,27 @@ class _LogTile extends StatelessWidget {
       onTap: () => Navigator.push(
         context,
         MaterialPageRoute(builder: (_) => const LogScreen()),
+      ),
+    );
+  }
+}
+
+// ──────────────────────────────────────────────
+// Trợ lý thông báo (FCM Guard)
+// ──────────────────────────────────────────────
+class _FcmGuardTile extends StatelessWidget {
+  const _FcmGuardTile();
+
+  @override
+  Widget build(BuildContext context) {
+    return ListTile(
+      leading: const Icon(Icons.health_and_safety_outlined),
+      title: const Text('Trợ lý thông báo'),
+      subtitle: const Text('Kiểm tra & khắc phục khi app bị hệ thống kill nền'),
+      trailing: const Icon(Icons.chevron_right),
+      onTap: () => Navigator.push(
+        context,
+        MaterialPageRoute(builder: (_) => const FcmGuardScreen()),
       ),
     );
   }

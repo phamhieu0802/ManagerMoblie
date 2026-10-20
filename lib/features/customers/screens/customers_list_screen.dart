@@ -336,8 +336,30 @@ class _CustomersListScreenState extends State<CustomersListScreen> {
           ]),
         ),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx, 'delete'), child: const Text('Xóa', style: TextStyle(color: Colors.red))),
-          ElevatedButton(onPressed: () => Navigator.pop(ctx), child: const Text('Đóng')),
+          Row(
+            children: [
+              Expanded(
+                child: ElevatedButton(
+                  onPressed: () => Navigator.pop(ctx),
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: const Color(0xFFFEE2E2),
+                    foregroundColor: const Color(0xFFB91C1C),
+                    elevation: 0,
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                  ),
+                  child: const Text('Đóng', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600)),
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                flex: 2,
+                child: TextButton(
+                  onPressed: () => Navigator.pop(ctx, 'delete'),
+                  child: const Text('Xóa', style: TextStyle(color: Colors.red)),
+                ),
+              ),
+            ],
+          ),
         ],
       ),
     );
@@ -421,8 +443,10 @@ class _CustomersListScreenState extends State<CustomersListScreen> {
             maxLines: 10,
           ),
           actions: [
-            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Hủy')),
-            ElevatedButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Gộp')),
+            DialogActionRow(
+              onCancel: () => Navigator.pop(ctx, false),
+              primaryButton: ElevatedButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Gộp')),
+            ),
           ],
         ),
       );
@@ -482,10 +506,31 @@ class _CustomersListScreenState extends State<CustomersListScreen> {
             ]),
           ),
           actions: [
-            TextButton(onPressed: () => Navigator.pop(ctx, 'edit'), child: const Text('Sửa')),
-            TextButton(onPressed: () => Navigator.pop(ctx, 'tx'), child: const Text('Phát sinh')),
-            ElevatedButton(onPressed: () => Navigator.pop(ctx), child: const Text('Đóng')),
-          ],
+          Row(
+            children: [
+              Expanded(
+                child: ElevatedButton(
+                  onPressed: () => Navigator.pop(ctx),
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: const Color(0xFFFEE2E2),
+                    foregroundColor: const Color(0xFFB91C1C),
+                    elevation: 0,
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                  ),
+                  child: const Text('Đóng', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600)),
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: TextButton(onPressed: () => Navigator.pop(ctx, 'edit'), child: const Text('Sửa')),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: TextButton(onPressed: () => Navigator.pop(ctx, 'tx'), child: const Text('Phát sinh')),
+              ),
+            ],
+          ),
+        ],
         );
       },
     );

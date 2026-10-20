@@ -17,9 +17,14 @@ Future<bool> showConfirmDialog({
   String cancelLabel = 'Hủy',
   bool danger = false,
   bool cancelIsPrimary = false,
+  bool confirmOnLeft = false,
   double? width,
   Widget? content,
 }) async {
+  // Nếu [confirmOnLeft] = true (VD: hộp "Hủy bỏ thay đổi?"), nút xác nhận
+  // (thoát/mất dữ liệu) nằm BÊN TRÁI, hành động chính (nhập tiếp) nằm BÊN
+  // PHẢI — đồng bộ với chuẩn DialogActionRow (nút nguy hiểm bên trái).
+  final leftIsConfirm = confirmOnLeft;
   final cancelBg = cancelIsPrimary ? const Color(0xFFDCEBFF) : const Color(0xFFFEE2E2);
   final cancelFg = cancelIsPrimary ? const Color(0xFF1D4ED8) : const Color(0xFFB91C1C);
   final confirmBg = cancelIsPrimary ? const Color(0xFFFEE2E2) : const Color(0xFFDCEBFF);
@@ -51,21 +56,21 @@ Future<bool> showConfirmDialog({
           Row(
             children: [
               Expanded(
-                flex: cancelFlex,
+                flex: leftIsConfirm ? confirmFlex : cancelFlex,
                 child: SizedBox(
                   height: 44,
                   child: ElevatedButton(
-                    onPressed: () => safePop(ctx, false),
+                    onPressed: () => safePop(ctx, leftIsConfirm ? true : false),
                     style: ElevatedButton.styleFrom(
-                      backgroundColor: cancelBg,
-                      foregroundColor: cancelFg,
+                      backgroundColor: leftIsConfirm ? confirmBg : cancelBg,
+                      foregroundColor: leftIsConfirm ? confirmFg : cancelFg,
                       elevation: 0,
                       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
                     ),
                     child: FittedBox(
                       fit: BoxFit.scaleDown,
                       child: Text(
-                        cancelLabel,
+                        leftIsConfirm ? confirmLabel : cancelLabel,
                         maxLines: 1,
                         softWrap: false,
                         style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
@@ -76,21 +81,21 @@ Future<bool> showConfirmDialog({
               ),
               const SizedBox(width: 10),
               Expanded(
-                flex: confirmFlex,
+                flex: leftIsConfirm ? cancelFlex : confirmFlex,
                 child: SizedBox(
                   height: 44,
                   child: ElevatedButton(
                     style: ElevatedButton.styleFrom(
-                      backgroundColor: confirmBg,
-                      foregroundColor: confirmFg,
+                      backgroundColor: leftIsConfirm ? cancelBg : confirmBg,
+                      foregroundColor: leftIsConfirm ? cancelFg : confirmFg,
                       elevation: 0,
                       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
                     ),
-                    onPressed: () => safePop(ctx, true),
+                    onPressed: () => safePop(ctx, leftIsConfirm ? false : true),
                     child: FittedBox(
                       fit: BoxFit.scaleDown,
                       child: Text(
-                        confirmLabel,
+                        leftIsConfirm ? cancelLabel : confirmLabel,
                         maxLines: 1,
                         softWrap: false,
                         style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600),

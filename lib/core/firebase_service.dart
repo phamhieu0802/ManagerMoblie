@@ -83,6 +83,28 @@ class FirebaseService {
         .update({'fcm_token': token}).eq('id', userId);
   }
 
+  /// Gửi một thông báo cục bộ để người dùng kiểm tra khả năng hiển thị
+  /// (dùng trong màn hình FCM Guard).
+  static Future<void> showTestNotification() async {
+    if (defaultTargetPlatform != TargetPlatform.android) return;
+    const androidDetails = AndroidNotificationDetails(
+      'repair_shop_channel',
+      'Thông báo cửa hàng',
+      importance: Importance.high,
+      priority: Priority.high,
+    );
+    try {
+      await _localNotifications.show(
+        DateTime.now().millisecondsSinceEpoch ~/ 1000,
+        'Kiểm tra thông báo',
+        'Nếu bạn thấy thông báo này thì ứng dụng đã được phép hiển thị thông báo.',
+        const NotificationDetails(android: androidDetails),
+      );
+    } catch (_) {
+      // Không hiển thị được — màn hình FCM Guard sẽ báo lại cho người dùng.
+    }
+  }
+
   static Future<void> _showAndroidNotification(RemoteMessage message) async {
     const androidDetails = AndroidNotificationDetails(
       'repair_shop_channel',

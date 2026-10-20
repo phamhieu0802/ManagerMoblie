@@ -18,6 +18,7 @@ Future<void> confirmDiscardChanges(
       cancelLabel: 'Nhập tiếp',
       confirmLabel: 'Thoát',
       cancelIsPrimary: true,
+      confirmOnLeft: true,
       width: 280,
       content: const Column(
         mainAxisSize: MainAxisSize.min,

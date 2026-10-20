@@ -8,6 +8,7 @@ import '../../../core/bluetooth_printer_service.dart';
 import '../../../core/windows_printer_service.dart';
 import '../../../core/printer_service.dart';
 import '../../../models/store.dart';
+import '../../../widgets/dialog_action_row.dart';
 import '../controllers/settings_controller.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -137,7 +138,21 @@ class _PrinterSettingsScreenState extends ConsumerState<PrinterSettingsScreen> {
                 ),
         ),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Hủy')),
+          Row(children: [
+            Expanded(
+              child: ElevatedButton(
+                onPressed: () => Navigator.pop(ctx),
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: const Color(0xFFFEE2E2),
+                  foregroundColor: const Color(0xFFB91C1C),
+                  elevation: 0,
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                ),
+                child: const Text('Hủy', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600)),
+              ),
+            ),
+            const Expanded(child: SizedBox.shrink()),
+          ]),
         ],
       ),
     );
@@ -202,7 +217,21 @@ class _PrinterSettingsScreenState extends ConsumerState<PrinterSettingsScreen> {
                 ),
         ),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Hủy')),
+          Row(children: [
+            Expanded(
+              child: ElevatedButton(
+                onPressed: () => Navigator.pop(ctx),
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: const Color(0xFFFEE2E2),
+                  foregroundColor: const Color(0xFFB91C1C),
+                  elevation: 0,
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                ),
+                child: const Text('Hủy', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600)),
+              ),
+            ),
+            const Expanded(child: SizedBox.shrink()),
+          ]),
         ],
       ),
     );
@@ -226,8 +255,10 @@ class _PrinterSettingsScreenState extends ConsumerState<PrinterSettingsScreen> {
           autofocus: true,
         ),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Hủy')),
-          FilledButton(onPressed: () => Navigator.pop(ctx, ctrl.text.trim()), child: const Text('Lưu')),
+          DialogActionRow(
+            onCancel: () => Navigator.pop(ctx),
+            primaryButton: FilledButton(onPressed: () => Navigator.pop(ctx, ctrl.text.trim()), child: const Text('Lưu')),
+          ),
         ],
       ),
     );
@@ -260,7 +291,23 @@ class _PrinterSettingsScreenState extends ConsumerState<PrinterSettingsScreen> {
             child: SelectableText(preview, style: const TextStyle(fontFamily: 'monospace', fontSize: 12, height: 1.3)),
           ),
         ),
-        actions: [TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Đóng'))],
+        actions: [
+          Row(children: [
+            Expanded(
+              child: ElevatedButton(
+                onPressed: () => Navigator.pop(ctx),
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: const Color(0xFFFEE2E2),
+                  foregroundColor: const Color(0xFFB91C1C),
+                  elevation: 0,
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                ),
+                child: const Text('Đóng', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600)),
+              ),
+            ),
+            const Expanded(child: SizedBox.shrink()),
+          ]),
+        ],
       ),
     );
   }
@@ -430,8 +477,10 @@ class _PrinterSettingsScreenState extends ConsumerState<PrinterSettingsScreen> {
                           title: const Text('Xóa cấu hình máy in?'),
                           content: const Text('Bạn sẽ cần cấu hình lại máy in.'),
                           actions: [
-                            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Hủy')),
-                            FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Xóa')),
+                            DialogActionRow(
+                              onCancel: () => Navigator.pop(ctx, false),
+                              primaryButton: FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Xóa')),
+                            ),
                           ],
                         ),
                       );

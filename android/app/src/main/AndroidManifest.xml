@@ -2,6 +2,13 @@
 <uses-permission android:name="android.permission.INTERNET"/>
 <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
 <uses-permission android:name="android.permission.CAMERA"/>
+<!-- FCM Guard: giữ kết nối thông báo sống trên các máy Android tùy biến
+     (Honor/Huawei MagicOS, Xiaomi, Oppo...) vốn tự động kill app nền. -->
+<uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS"/>
+<uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
+<uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE"/>
+<uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED"/>
+<uses-permission android:name="android.permission.WAKE_LOCK"/>
 <uses-feature android:name="android.hardware.camera" android:required="false"/>
 <uses-feature android:name="android.hardware.camera.autofocus" android:required="false"/>
 <uses-permission android:name="android.permission.BLUETOOTH" android:maxSdkVersion="30"/>
@@ -41,6 +48,31 @@
                 <data android:scheme="io.supabase.flutter" android:host="login-callback" />
             </intent-filter>
         </activity>
+        <!-- FCM Guard: foreground service giữ tiến trình app sống để nhận FCM
+             ngay cả khi hệ điều hành cố tình dọn app nền. -->
+        <service
+            android:name=".FcmGuardService"
+            android:enabled="true"
+            android:exported="false"
+            android:stopWithTask="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Duy trì kết nối Firebase Cloud Messaging để ứng dụng quản lý cửa hàng nhận được thông báo đơn sửa chữa trên các máy Android tự động kill app nền (Honor MagicOS, Xiaomi MIUI/HyperOS, Oppo, Vivo...)." />
+        </service>
+        <!-- Tự khởi động lại FCM Guard sau khi khởi động máy / cập nhật app. -->
+        <receiver
+            android:name=".BootReceiver"
+            android:enabled="true"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED"/>
+                <action android:name="android.intent.action.QUICKBOOT_POWERON"/>
+                <action android:name="com.htc.intent.action.QUICKBOOT_POWERON"/>
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED"/>
+            </intent-filter>
+        </receiver>
+
         <!-- Don't delete the meta-data below.
              This is used by the Flutter tool to generate GeneratedPluginRegistrant.java -->
         <meta-data

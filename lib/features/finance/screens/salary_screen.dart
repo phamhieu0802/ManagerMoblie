@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart' show rootBundle, MethodChannel;
@@ -9,6 +10,7 @@ import '../../../core/app_toast.dart';
 import '../../../core/supabase_service.dart';
 import '../../../core/notify_helper.dart';
 import '../../../core/error_utils.dart';
+import '../../../widgets/dialog_action_row.dart';
 import '../../../widgets/realtime_stream_view.dart';
 import 'salary_payment_detail_screen.dart';
 
@@ -119,7 +121,7 @@ class _SalaryViewState extends State<SalaryView> {
           .eq('store_id', storeId)
           .eq('status', 'delivered')
           .isFilter('deleted_at', null)
-          .neq('payment_method', 'debt')
+          .or('payment_method.neq.debt,payment_method.is.null')
           .gte('delivered_at', _period.start.toIso8601String())
           .lt('delivered_at', _period.end.toIso8601String());
 
@@ -234,8 +236,10 @@ class _SalaryViewState extends State<SalaryView> {
           overflow: TextOverflow.ellipsis,
         ),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Hủy')),
-          ElevatedButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Đồng ý')),
+          DialogActionRow(
+            onCancel: () => Navigator.pop(ctx, false),
+            primaryButton: ElevatedButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Đồng ý')),
+          ),
         ],
       ),
     );
@@ -251,9 +255,26 @@ class _SalaryViewState extends State<SalaryView> {
           textAlign: TextAlign.center,
         ),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx, 'cash'), child: const Text('Tiền mặt')),
-          TextButton(onPressed: () => Navigator.pop(ctx, 'transfer'), child: const Text('Chuyển khoản')),
-          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Hủy')),
+          Row(
+            children: [
+              Expanded(
+                child: ElevatedButton(
+                  onPressed: () => Navigator.pop(ctx),
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: const Color(0xFFFEE2E2),
+                    foregroundColor: const Color(0xFFB91C1C),
+                    elevation: 0,
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                  ),
+                  child: const Text('Hủy', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600)),
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(child: TextButton(onPressed: () => Navigator.pop(ctx, 'cash'), child: const Text('Tiền mặt'))),
+              const SizedBox(width: 10),
+              Expanded(child: TextButton(onPressed: () => Navigator.pop(ctx, 'transfer'), child: const Text('Chuyển khoản'))),
+            ],
+          ),
         ],
       ),
     );
@@ -586,34 +607,37 @@ class _SalaryViewState extends State<SalaryView> {
                 ],
               ),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Đóng')),
-          if (!isPaid && comm != null && (comm.laborCommission > 0 || comm.profitCommission > 0))
-            ElevatedButton.icon(
-              icon: const Icon(Icons.payments, size: 16),
-              label: const Text('Trả lương'),
-              style: ElevatedButton.styleFrom(backgroundColor: Colors.green, foregroundColor: Colors.white),
-              onPressed: () {
-                Navigator.pop(ctx);
-                _paySalary(tech);
-              },
-            ),
-          if (isPaid)
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-              decoration: BoxDecoration(
-                color: Colors.green.shade50,
-                borderRadius: BorderRadius.circular(20),
-                border: Border.all(color: Colors.green.shade300),
-              ),
-              child: const Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Icon(Icons.check_circle, size: 14, color: Colors.green),
-                  SizedBox(width: 4),
-                  Text('Đã trả', style: TextStyle(fontSize: 12, color: Colors.green, fontWeight: FontWeight.w600)),
-                ],
-              ),
-            ),
+          DialogActionRow(
+            onCancel: () => Navigator.pop(ctx),
+            primaryButton: isPaid
+                ? Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                    decoration: BoxDecoration(
+                      color: Colors.green.shade50,
+                      borderRadius: BorderRadius.circular(20),
+                      border: Border.all(color: Colors.green.shade300),
+                    ),
+                    child: const Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(Icons.check_circle, size: 14, color: Colors.green),
+                        SizedBox(width: 4),
+                        Text('Đã trả', style: TextStyle(fontSize: 12, color: Colors.green, fontWeight: FontWeight.w600)),
+                      ],
+                    ),
+                  )
+                : (comm != null && (comm.laborCommission > 0 || comm.profitCommission > 0))
+                    ? ElevatedButton.icon(
+                        icon: const Icon(Icons.payments, size: 16),
+                        label: const Text('Trả lương'),
+                        style: ElevatedButton.styleFrom(backgroundColor: Colors.green, foregroundColor: Colors.white),
+                        onPressed: () {
+                          Navigator.pop(ctx);
+                          _paySalary(tech);
+                        },
+                      )
+                    : const SizedBox.shrink(),
+          ),
         ],
       ),
     );
@@ -694,7 +718,21 @@ class _SalaryViewState extends State<SalaryView> {
             ),
           ),
           actions: [
-            TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Hủy')),
+            Row(children: [
+              Expanded(
+                child: ElevatedButton(
+                  onPressed: () => Navigator.pop(ctx),
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: const Color(0xFFFEE2E2),
+                    foregroundColor: const Color(0xFFB91C1C),
+                    elevation: 0,
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                  ),
+                  child: const Text('Hủy', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600)),
+                ),
+              ),
+              const Expanded(child: SizedBox.shrink()),
+            ]),
           ],
         ),
       ),
@@ -760,12 +798,36 @@ class _ReportSectionState extends State<ReportSection> {
   bool _loading = false;
   Map<String, dynamic>? _storeInfo;
   String _statusText = '';
+  StreamSubscription? _ordersSub;
+  Timer? _refreshTimer;
 
   @override
   void initState() {
     super.initState();
     _loadStoreInfo();
     _fetchData();
+    // IndexedStack giữ widget sống khi chuyển tab nên initState không chạy lại.
+    // Lắng nghe thay đổi repair_orders để báo cáo tự refresh khi có đơn mới/trả máy.
+    _ordersSub = autoReconnectStream(
+      () => SupabaseService.client
+          .from('repair_orders')
+          .stream(primaryKey: ['id'])
+          .order('created_at', ascending: false),
+      label: 'report_orders',
+    ).listen((_) {
+      if (!mounted) return;
+      _refreshTimer?.cancel();
+      _refreshTimer = Timer(const Duration(milliseconds: 400), () {
+        if (mounted) _fetchData(quiet: true);
+      });
+    });
+  }
+
+  @override
+  void dispose() {
+    _refreshTimer?.cancel();
+    _ordersSub?.cancel();
+    super.dispose();
   }
 
   Future<void> _loadStoreInfo() async {
@@ -784,8 +846,8 @@ class _ReportSectionState extends State<ReportSection> {
     } catch (_) {}
   }
 
-  Future<void> _fetchData() async {
-    setState(() => _loading = true);
+  Future<void> _fetchData({bool quiet = false}) async {
+    if (!quiet && mounted) setState(() => _loading = true);
     try {
       final profile = await SupabaseService.client
           .from('profiles')
@@ -800,7 +862,7 @@ class _ReportSectionState extends State<ReportSection> {
           .eq('store_id', storeId)
           .eq('status', 'delivered')
           .isFilter('deleted_at', null)
-          .neq('payment_method', 'debt');
+          .or('payment_method.neq.debt,payment_method.is.null');
 
       if (_month != null) {
         final from = DateTime(_year, _month!, 1);
@@ -834,8 +896,9 @@ class _ReportSectionState extends State<ReportSection> {
       });
     } catch (e) {
       _statusText = 'Lỗi: ${friendlyError(e)}';
+      if (quiet && mounted) setState(() {});
     }
-    if (mounted) setState(() => _loading = false);
+    if (mounted && !quiet) setState(() => _loading = false);
   }
 
   Future<void> _exportPdf() async {

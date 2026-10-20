@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import '../../../core/supabase_service.dart';
 import '../../../core/app_logger.dart';
+import '../../../widgets/dialog_action_row.dart';
 import '../../../widgets/realtime_stream_view.dart';
 
 final _timeFmt = DateFormat('dd/MM/yyyy HH:mm:ss');
@@ -190,7 +191,21 @@ void _showLogDetail(BuildContext context, Map<String, dynamic> entry) {
         ),
       ),
       actions: [
-        TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Đóng')),
+        Row(children: [
+          Expanded(
+            child: ElevatedButton(
+              onPressed: () => Navigator.pop(ctx),
+              style: ElevatedButton.styleFrom(
+                backgroundColor: const Color(0xFFFEE2E2),
+                foregroundColor: const Color(0xFFB91C1C),
+                elevation: 0,
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+              ),
+              child: const Text('Đóng', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600)),
+            ),
+          ),
+          const Expanded(child: SizedBox.shrink()),
+        ]),
       ],
     ),
   );
@@ -304,8 +319,10 @@ class _LocalLogTabState extends State<_LocalLogTab> {
         title: const Text('Xóa log trên máy?'),
         content: const Text('Xóa toàn bộ log local đã ghi trên máy này.'),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Hủy')),
-          ElevatedButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Xóa')),
+          DialogActionRow(
+            onCancel: () => Navigator.pop(ctx, false),
+            primaryButton: ElevatedButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Xóa')),
+          ),
         ],
       ),
     );

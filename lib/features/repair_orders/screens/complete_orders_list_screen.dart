@@ -50,18 +50,34 @@ Future<void> showCompleteOrderDialog({
         ),
       ),
       actions: [
-        if (onGoToOrder != null)
-          TextButton.icon(
-            onPressed: () {
-              Navigator.pop(ctx);
-              onGoToOrder();
-            },
-            icon: const Icon(Icons.open_in_new, size: 16),
-            label: const Text('Xem đơn'),
-          ),
-        TextButton(
-          onPressed: () => Navigator.pop(ctx),
-          child: const Text('Đóng'),
+        Row(
+          children: [
+            Expanded(
+              child: ElevatedButton(
+                onPressed: () => Navigator.pop(ctx),
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: const Color(0xFFFEE2E2),
+                  foregroundColor: const Color(0xFFB91C1C),
+                  elevation: 0,
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                ),
+                child: const Text('Đóng', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600)),
+              ),
+            ),
+            if (onGoToOrder != null) ...[
+              const SizedBox(width: 10),
+              Expanded(
+                child: TextButton.icon(
+                  onPressed: () {
+                    Navigator.pop(ctx);
+                    onGoToOrder();
+                  },
+                  icon: const Icon(Icons.open_in_new, size: 16),
+                  label: const Text('Xem đơn'),
+                ),
+              ),
+            ],
+          ],
         ),
       ],
     ),

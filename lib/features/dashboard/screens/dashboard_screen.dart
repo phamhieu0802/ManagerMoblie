@@ -108,8 +108,10 @@ class _DayAgg {
 }
 
 DateTime? _txDate(Map<String, dynamic> r) {
+  // transaction_date ghi theo giờ wall-clock local -> giữ nguyên.
+  // created_at là UTC thật -> đổi về local trước khi gom theo năm/tháng/ngày.
   return DateTime.tryParse(r['transaction_date']?.toString() ?? '') ??
-      DateTime.tryParse(r['created_at']?.toString() ?? '');
+      DateTime.tryParse(r['created_at']?.toString() ?? '')?.toLocal();
 }
 
 /// Tổng hợp 1 dòng trong danh sách (tháng hoặc ngày).
@@ -167,13 +169,17 @@ class _ThuChiChartSectionState extends State<_ThuChiChartSection> {
       _loadStaffList();
     }
     // Lắng nghe realtime transactions → reload bảng tổng hợp.
-    final storeId = widget.currentProfile.storeId;
-    if (storeId != null) {
-      _txSub = autoReconnectStream(
-        () => SupabaseService.client.from('transactions').stream(primaryKey: ['id']).eq('store_id', storeId),
-        label: 'dashboard_tx',
-      ).listen((_) { if (mounted) setState(() => _txRevision++); });
-    }
+    // Không dùng filter eq('store_id') trên channel: filtered channel không
+    // nhận được event INSERT (stream không filter của Thu chi hoạt động bình
+    // thường). Subscription chỉ là tín hiệu reload — dữ liệu vẫn do
+    // _loadTransactions() query với filter cửa hàng.
+    _txSub = autoReconnectStream(
+      () => SupabaseService.client
+          .from('transactions')
+          .stream(primaryKey: ['id'])
+          .order('created_at', ascending: false),
+      label: 'dashboard_tx',
+    ).listen((_) { if (mounted) setState(() => _txRevision++); });
   }
 
   @override
@@ -202,19 +208,33 @@ class _ThuChiChartSectionState extends State<_ThuChiChartSection> {
       // sau đó dùng _txDate() (ưu tiên transaction_date) để nhóm đúng ngày TT.
       final wideStart = DateTime.utc(_year - 1, 12, 1);
       final wideEnd = DateTime.utc(_year + 1, 2, 1);
-      var query = SupabaseService.client
-          .from('transactions')
-          .select('id, type, amount, category, description, transaction_date, created_at, created_by')
-          .eq('store_id', storeId)
-          .isFilter('deleted_at', null)
-          .gte('created_at', wideStart.toIso8601String())
-          .lt('created_at', wideEnd.toIso8601String());
-      if (_targetTechId != null) {
-        query = query.eq('created_by', _targetTechId!);
+      // PostgREST có giới hạn max-rows (mặc định 1000) trên MỖI request. Query
+      // nhiều tháng mà không phân trang sẽ bị cắt mất các dòng sau (hay gặp
+      // nhất là phiếu mới tạo) -> Dashboard "sót phiếu" dù dữ liệu đã có trong
+      // DB. Fetch theo trang với order ổn định để lấy đủ toàn bộ.
+      const pageSize = 1000;
+      final rows = <Map<String, dynamic>>[];
+      for (var offset = 0; offset < 100000; offset += pageSize) {
+        dynamic query = SupabaseService.client
+            .from('transactions')
+            .select('id, type, amount, category, description, transaction_date, created_at, created_by')
+            .eq('store_id', storeId)
+            .isFilter('deleted_at', null)
+            .gte('created_at', wideStart.toIso8601String())
+            .lt('created_at', wideEnd.toIso8601String());
+        if (_targetTechId != null) {
+          query = query.eq('created_by', _targetTechId!);
+        }
+        final page = await query
+            .order('created_at', ascending: true)
+            .order('id', ascending: true)
+            .range(offset, offset + pageSize - 1);
+        final pageRows = List<Map<String, dynamic>>.from(page as List);
+        rows.addAll(pageRows);
+        if (pageRows.length < pageSize) break;
       }
-      final rows = await query;
-      for (final r in rows as List) {
-        final d = _txDate(r as Map<String, dynamic>);
+      for (final r in rows) {
+        final d = _txDate(r);
         if (d == null || d.year != _year) continue;
         final agg = result[d.month] ?? _MonthAgg();
         if (r['type'] == 'income') {

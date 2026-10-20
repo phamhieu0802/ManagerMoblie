@@ -13,7 +13,7 @@ import '../screens/app_info_screen.dart' show kAppVersion;
 
 const String kBackupFormat = 'repair_shop_backup';
 const int kBackupVersion = 1;
-const int kMaxCloudBackups = 20;
+const int kMaxCloudBackups = 7;
 const String kBackupBucket = 'backups';
 const Duration kAutoBackupInterval = Duration(hours: 24);
 

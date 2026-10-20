@@ -88,31 +88,58 @@ class _UpdateDialogContentState extends State<_UpdateDialogContent> {
         ),
       ),
       actions: [
-        if (!_downloading && !_downloaded)
-          TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: const Text('Bỏ qua'),
-          ),
-        if (!_downloading && !_downloaded)
-          TextButton(
-            onPressed: () {
-              // Đóng dialog, lần sau mở app sẽ check lại
-              Navigator.pop(context);
-            },
-            child: const Text('Nhắc sau'),
-          ),
-        if (!_downloading && !_downloaded)
-          FilledButton.icon(
-            onPressed: _download,
-            icon: const Icon(Icons.download, size: 16),
-            label: const Text('Cập nhật ngay'),
-          ),
         if (_downloaded)
-          FilledButton.icon(
-            onPressed: _install,
-            icon: const Icon(Icons.install_desktop, size: 16),
-            label: const Text('Cài đặt & khởi động lại'),
-          ),
+          Row(children: [
+            const Expanded(child: SizedBox.shrink()),
+            const SizedBox(width: 10),
+            Expanded(
+              flex: 2,
+              child: FilledButton.icon(
+                onPressed: _install,
+                icon: const Icon(Icons.install_desktop, size: 16),
+                label: const Text('Cài đặt & khởi động lại'),
+              ),
+            ),
+          ])
+        else if (!_downloading)
+          Row(children: [
+            Expanded(
+              child: ElevatedButton(
+                onPressed: () => Navigator.pop(context),
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: const Color(0xFFFEE2E2),
+                  foregroundColor: const Color(0xFFB91C1C),
+                  elevation: 0,
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                ),
+                child: const Text('Bỏ qua', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600)),
+              ),
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: ElevatedButton(
+                onPressed: () {
+                  Navigator.pop(context);
+                },
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: const Color(0xFFFEE2E2),
+                  foregroundColor: const Color(0xFFB91C1C),
+                  elevation: 0,
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                ),
+                child: const Text('Nhắc sau', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600)),
+              ),
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              flex: 2,
+              child: FilledButton.icon(
+                onPressed: _download,
+                icon: const Icon(Icons.download, size: 16),
+                label: const Text('Cập nhật ngay'),
+              ),
+            ),
+          ]),
       ],
     );
   }

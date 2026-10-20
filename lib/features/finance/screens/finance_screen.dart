@@ -283,8 +283,10 @@ class _TransactionsTabState extends State<_TransactionsTab> {
   }
 
   DateTime? _txDate(Map<String, dynamic> r) {
+    // transaction_date ghi theo giờ wall-clock local -> giữ nguyên.
+    // created_at là UTC thật -> đổi về local trước khi lọc theo ngày.
     return DateTime.tryParse(r['transaction_date']?.toString() ?? '') ??
-        DateTime.tryParse(r['created_at']?.toString() ?? '');
+        DateTime.tryParse(r['created_at']?.toString() ?? '')?.toLocal();
   }
 
   bool _inTimeRange(Map<String, dynamic> r) {
@@ -395,8 +397,10 @@ class _TransactionsTabState extends State<_TransactionsTab> {
               ),
             ]),
             actions: [
-              TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Hủy')),
-              TextButton(onPressed: () => Navigator.pop(ctx, DateTimeRange(start: s, end: e)), child: const Text('OK')),
+              DialogActionRow(
+                onCancel: () => Navigator.pop(ctx),
+                primaryButton: TextButton(onPressed: () => Navigator.pop(ctx, DateTimeRange(start: s, end: e)), child: const Text('OK')),
+              ),
             ],
           ),
         );

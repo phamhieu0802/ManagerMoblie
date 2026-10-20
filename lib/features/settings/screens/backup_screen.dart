@@ -6,6 +6,7 @@ import '../../../core/app_logger.dart';
 import '../../../core/app_toast.dart';
 import '../../../core/error_utils.dart';
 import '../../../core/supabase_service.dart';
+import '../../../widgets/dialog_action_row.dart';
 import '../controllers/backup_controller.dart';
 import '../controllers/settings_controller.dart';
 
@@ -122,11 +123,13 @@ class _BackupScreenState extends ConsumerState<BackupScreen> {
           'Bạn có chắc chắn muốn tiếp tục?',
         ),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Hủy')),
-          ElevatedButton(
-            style: ElevatedButton.styleFrom(backgroundColor: Colors.red),
-            onPressed: () => Navigator.pop(ctx, true),
-            child: const Text('Xác nhận khôi phục'),
+          DialogActionRow(
+            onCancel: () => Navigator.pop(ctx, false),
+            primaryButton: ElevatedButton(
+              style: ElevatedButton.styleFrom(backgroundColor: Colors.red),
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('Xác nhận khôi phục'),
+            ),
           ),
         ],
       ),
@@ -238,7 +241,7 @@ class _BackupScreenState extends ConsumerState<BackupScreen> {
                         contentPadding: EdgeInsets.zero,
                         title: const Text('Tự động sao lưu hằng ngày',
                             style: TextStyle(fontWeight: FontWeight.w600)),
-                        subtitle: const Text('Tự lưu local + đẩy lên đám mây khi mở app (giữ tối đa 20 bản).'),
+                        subtitle: const Text('Tự lưu local + đẩy lên đám mây khi mở app (giữ tối đa 7 bản).'),
                         value: store.autoBackup,
                         onChanged: _saving ? null : (v) async {
                           setState(() => _saving = true);
@@ -485,14 +488,13 @@ class _ClearStoreConfirmDialogState extends State<_ClearStoreConfirmDialog> {
         ],
       ),
       actions: [
-        TextButton(
-          onPressed: () => Navigator.pop(context, false),
-          child: const Text('Hủy'),
-        ),
-        ElevatedButton(
-          style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFFB91C1C)),
-          onPressed: _matched ? () => Navigator.pop(context, true) : null,
-          child: const Text('Xóa vĩnh viễn'),
+        DialogActionRow(
+          onCancel: () => Navigator.pop(context, false),
+          primaryButton: ElevatedButton(
+            style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFFB91C1C)),
+            onPressed: _matched ? () => Navigator.pop(context, true) : null,
+            child: const Text('Xóa vĩnh viễn'),
+          ),
         ),
       ],
     );

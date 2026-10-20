@@ -774,10 +774,30 @@ class _InventoryListScreenState extends State<InventoryListScreen> {
                       textAlign: TextAlign.center,
                     ),
                     actions: [
-                      TextButton(onPressed: () => Navigator.pop(dctx, 'cash'), child: const Text('Tiền mặt')),
-                      TextButton(onPressed: () => Navigator.pop(dctx, 'transfer'), child: const Text('Chuyển khoản')),
-                      if (hasSupplier) TextButton(onPressed: () => Navigator.pop(dctx, 'debt'), child: const Text('Nợ NCC')),
-                      TextButton(onPressed: () => Navigator.pop(dctx), child: const Text('Bỏ qua')),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: ElevatedButton(
+                              onPressed: () => Navigator.pop(dctx),
+                              style: ElevatedButton.styleFrom(
+                                backgroundColor: const Color(0xFFFEE2E2),
+                                foregroundColor: const Color(0xFFB91C1C),
+                                elevation: 0,
+                                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                              ),
+                              child: const Text('Bỏ qua', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600)),
+                            ),
+                          ),
+                          const SizedBox(width: 10),
+                          Expanded(child: TextButton(onPressed: () => Navigator.pop(dctx, 'cash'), child: const Text('Tiền mặt'))),
+                          const SizedBox(width: 10),
+                          Expanded(child: TextButton(onPressed: () => Navigator.pop(dctx, 'transfer'), child: const Text('Chuyển khoản'))),
+                          if (hasSupplier) ...[
+                            const SizedBox(width: 10),
+                            Expanded(child: TextButton(onPressed: () => Navigator.pop(dctx, 'debt'), child: const Text('Nợ NCC'))),
+                          ],
+                        ],
+                      ),
                     ],
                   ),
                 );
@@ -1088,10 +1108,30 @@ class _InventoryListScreenState extends State<InventoryListScreen> {
                             textAlign: TextAlign.center,
                           ),
                           actions: [
-                            TextButton(onPressed: () => Navigator.pop(dctx, 'cash'), child: const Text('Tiền mặt')),
-                            TextButton(onPressed: () => Navigator.pop(dctx, 'transfer'), child: const Text('Chuyển khoản')),
-                            if (hasSupplier) TextButton(onPressed: () => Navigator.pop(dctx, 'debt'), child: const Text('Nợ NCC')),
-                            TextButton(onPressed: () => Navigator.pop(dctx), child: const Text('Bỏ qua')),
+                            Row(
+                              children: [
+                                Expanded(
+                                  child: ElevatedButton(
+                                    onPressed: () => Navigator.pop(dctx),
+                                    style: ElevatedButton.styleFrom(
+                                      backgroundColor: const Color(0xFFFEE2E2),
+                                      foregroundColor: const Color(0xFFB91C1C),
+                                      elevation: 0,
+                                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                                    ),
+                                    child: const Text('Bỏ qua', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600)),
+                                  ),
+                                ),
+                                const SizedBox(width: 10),
+                                Expanded(child: TextButton(onPressed: () => Navigator.pop(dctx, 'cash'), child: const Text('Tiền mặt'))),
+                                const SizedBox(width: 10),
+                                Expanded(child: TextButton(onPressed: () => Navigator.pop(dctx, 'transfer'), child: const Text('Chuyển khoản'))),
+                                if (hasSupplier) ...[
+                                  const SizedBox(width: 10),
+                                  Expanded(child: TextButton(onPressed: () => Navigator.pop(dctx, 'debt'), child: const Text('Nợ NCC'))),
+                                ],
+                              ],
+                            ),
                           ],
                         ),
                       );
@@ -1323,11 +1363,13 @@ class _InventoryListScreenState extends State<InventoryListScreen> {
           overflow: TextOverflow.ellipsis,
         ),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Hủy')),
-          FilledButton(
-            style: FilledButton.styleFrom(backgroundColor: Colors.red),
-            onPressed: () => Navigator.pop(ctx, true),
-            child: const Text('Xóa'),
+          DialogActionRow(
+            onCancel: () => Navigator.pop(ctx, false),
+            primaryButton: FilledButton(
+              style: FilledButton.styleFrom(backgroundColor: Colors.red),
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('Xóa'),
+            ),
           ),
         ],
       ),
@@ -1370,7 +1412,23 @@ class _InventoryListScreenState extends State<InventoryListScreen> {
             'Vui lòng bỏ linh kiện ra khỏi đơn trước khi xóa.',
           ),
           actions: [
-            TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Đóng')),
+            Row(children: [
+              Expanded(
+                child: ElevatedButton(
+                  onPressed: () => Navigator.pop(ctx),
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: const Color(0xFFFEE2E2),
+                    foregroundColor: const Color(0xFFB91C1C),
+                    elevation: 0,
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                  ),
+                  child: const Text('Đóng', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600)),
+                ),
+              ),
+              const Expanded(
+                child: SizedBox.shrink(),
+              ),
+            ]),
           ],
         ),
       );
@@ -1404,11 +1462,13 @@ class _InventoryListScreenState extends State<InventoryListScreen> {
               'Linh kiện vẫn có thể xóa (các phiếu thu chi/công nợ của đơn được giữ nguyên).',
             ),
             actions: [
-              TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Hủy')),
-              FilledButton(
-                style: FilledButton.styleFrom(backgroundColor: Colors.orange),
-                onPressed: () => Navigator.pop(ctx, true),
-                child: const Text('Vẫn xóa'),
+              DialogActionRow(
+                onCancel: () => Navigator.pop(ctx, false),
+                primaryButton: FilledButton(
+                  style: FilledButton.styleFrom(backgroundColor: Colors.orange),
+                  onPressed: () => Navigator.pop(ctx, true),
+                  child: const Text('Vẫn xóa'),
+                ),
               ),
             ],
           ),
@@ -1657,10 +1717,24 @@ class _InventoryListScreenState extends State<InventoryListScreen> {
                                                   ),
                                                 ),
                                                 const SizedBox(height: 2),
-                                                Text(
-                                                  'Mã: ${p['sku'] ?? '-'} · ${catNames[p['category_id'] as String?] ?? 'Chưa phân loại'}',
-                                                  maxLines: 1, overflow: TextOverflow.ellipsis,
-                                                  style: const TextStyle(fontSize: 10.5, color: Colors.black54),
+                                                Row(
+                                                  children: [
+                                                    Flexible(
+                                                      child: Text(
+                                                        'Mã: ${p['sku'] ?? '-'}',
+                                                        maxLines: 1, overflow: TextOverflow.ellipsis,
+                                                        style: const TextStyle(fontSize: 10.5, color: Colors.black54),
+                                                      ),
+                                                    ),
+                                                    const Text(' · ', style: TextStyle(fontSize: 10.5, color: Colors.black54)),
+                                                    Flexible(
+                                                      child: Text(
+                                                        catNames[p['category_id'] as String?] ?? 'Chưa phân loại',
+                                                        maxLines: 1, overflow: TextOverflow.ellipsis,
+                                                        style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w800, color: Colors.black87),
+                                                      ),
+                                                    ),
+                                                  ],
                                                 ),
                                                 const SizedBox(height: 3),
                                                 Row(
@@ -1819,8 +1893,10 @@ class _StockCountScreenState extends State<_StockCountScreen> {
         title: const Text('Xác nhận kiểm kho?'),
         content: Text('Có ${adjustments.length} linh kiện có chênh lệch. Hệ thống sẽ tự động cập nhật số lượng tồn kho và ghi nhận biên bản kiểm.'),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Hủy')),
-          ElevatedButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Xác nhận')),
+          DialogActionRow(
+            onCancel: () => Navigator.pop(ctx, false),
+            primaryButton: ElevatedButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Xác nhận')),
+          ),
         ],
       ),
     );
@@ -2064,8 +2140,10 @@ class _BulkPriceUpdateScreenState extends State<_BulkPriceUpdateScreen> {
           'Tỉ lệ: ${percent > 0 ? '+' : ''}$percent%',
         ),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx, 0), child: const Text('Hủy')),
-          ElevatedButton(onPressed: () => Navigator.pop(ctx, 1), child: const Text('Áp dụng')),
+          DialogActionRow(
+            onCancel: () => Navigator.pop(ctx, 0),
+            primaryButton: ElevatedButton(onPressed: () => Navigator.pop(ctx, 1), child: const Text('Áp dụng')),
+          ),
         ],
       ),
     );

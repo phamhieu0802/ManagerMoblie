@@ -9,6 +9,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:realtime_client/realtime_client.dart';
 import 'core/supabase_service.dart';
 import 'core/firebase_service.dart';
+import 'core/fcm_guard_service.dart';
 import 'core/app_logger.dart';
 import 'core/theme/app_theme.dart';
 import 'core/windows_protocol.dart';
@@ -35,6 +36,10 @@ Future<void> main() async {
 
   await SupabaseService.init();
   await FirebaseService.init();
+
+  // Nếu người dùng đã bật "Trợ lý thông báo" trước đó, đảm bảo foreground
+  // service được khởi động lại sau khi app bị force-stop / máy khởi động lại.
+  unawaited(FcmGuardService.ensureRunning());
 
   // Refresh JWT ngay khi mở app trước khi các realtime stream subscribe,
   // tránh lỗi "Token has expired" khi phiên đã lưu hết hạn từ trước.

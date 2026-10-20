@@ -28,6 +28,7 @@ import '../../../core/error_utils.dart';
 import 'complete_orders_list_screen.dart';
 
 final _dateFmt = DateFormat('dd/MM/yyyy');
+final _shortDateFmt = DateFormat('dd/MM/yy');
 final _currency = NumberFormat.currency(locale: 'vi_VN', symbol: 'đ', decimalDigits: 0);
 
 const _commonDeviceModels = [
@@ -1323,13 +1324,30 @@ class _RepairOrdersListScreenState extends State<RepairOrdersListScreen> {
           textAlign: TextAlign.center,
         ),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(dctx, 'cash'), child: const Text('Tiền mặt')),
-          TextButton(onPressed: () => Navigator.pop(dctx, 'transfer'), child: const Text('Chuyển khoản')),
-          if (hasSelectedSupplier)
-            TextButton(onPressed: () => Navigator.pop(dctx, 'debt'), child: const Text('Nợ NCC'))
-          else
-            TextButton(onPressed: () => Navigator.pop(dctx, 'debt'), child: const Text('Ghi nợ')),
-          TextButton(onPressed: () => Navigator.pop(dctx), child: const Text('Hủy')),
+          Row(
+            children: [
+              Expanded(
+                child: ElevatedButton(
+                  onPressed: () => Navigator.pop(dctx),
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: const Color(0xFFFEE2E2),
+                    foregroundColor: const Color(0xFFB91C1C),
+                    elevation: 0,
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                  ),
+                  child: const Text('Hủy', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600)),
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(child: TextButton(onPressed: () => Navigator.pop(dctx, 'cash'), child: const Text('Tiền mặt'))),
+              const SizedBox(width: 10),
+              Expanded(child: TextButton(onPressed: () => Navigator.pop(dctx, 'transfer'), child: const Text('Chuyển khoản'))),
+              const SizedBox(width: 10),
+              Expanded(
+                child: TextButton(onPressed: () => Navigator.pop(dctx, 'debt'), child: Text(hasSelectedSupplier ? 'Nợ NCC' : 'Ghi nợ')),
+              ),
+            ],
+          ),
         ],
       ),
     );
@@ -1481,13 +1499,15 @@ class _RepairOrdersListScreenState extends State<RepairOrdersListScreen> {
                                       decoration: const InputDecoration(labelText: 'Số lượng'),
                                     ),
                                     actions: [
-                                      TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Hủy')),
-                                      ElevatedButton(
-                                        onPressed: () {
-                                          final v = int.tryParse(ctrl.text.trim());
-                                          if (v != null && v > 0) Navigator.pop(ctx, v);
-                                        },
-                                        child: const Text('OK'),
+                                      DialogActionRow(
+                                        onCancel: () => Navigator.pop(ctx),
+                                        primaryButton: ElevatedButton(
+                                          onPressed: () {
+                                            final v = int.tryParse(ctrl.text.trim());
+                                            if (v != null && v > 0) Navigator.pop(ctx, v);
+                                          },
+                                          child: const Text('OK'),
+                                        ),
                                       ),
                                     ],
                                   ),
@@ -2456,12 +2476,44 @@ class _RepairOrdersListScreenState extends State<RepairOrdersListScreen> {
                           onChanged: (v) => setStateDialog(() => status = v ?? status),
                         );
                       }),
+                      // Nút chọn ngày thanh toán đặt NGAY SAU ô trạng thái khi đơn đã trả máy
+                      // (thay vì nằm sau hình thức thanh toán như cũ).
+                      if (status == 'delivered') ...[
+                            const SizedBox(height: 8),
+                            viewOrEdit(
+                              key: 'paid_at',
+                              label: 'Ngày thanh toán',
+                              hasValue: paidAt != null,
+                              alwaysEditable: true,
+                              viewChild: Text(paidAt == null ? '—' : _dateFmt.format(paidAt!), style: const TextStyle(fontSize: 16)),
+                              editChild: SizedBox(
+                                width: double.infinity,
+                                height: 48,
+                                child: OutlinedButton.icon(
+                                  onPressed: () async {
+                                    final picked = await showDatePicker(
+                                      context: ctx,
+                                      initialDate: paidAt ?? DateTime.now(),
+                                      firstDate: DateTime(2020),
+                                      lastDate: DateTime(2100),
+                                      locale: const Locale('vi'),
+                                    );
+                                    if (picked != null) setStateDialog(() => paidAt = picked);
+                                  },
+                                  icon: const Icon(Icons.calendar_today, size: 16),
+                                  label: Text(paidAt == null ? 'Chọn Ngày' : 'Ngày: ${_shortDateFmt.format(paidAt!)}', maxLines: 1, overflow: TextOverflow.ellipsis),
+                                  style: OutlinedButton.styleFrom(
+                                    padding: const EdgeInsets.symmetric(horizontal: 12),
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ],
                     ] else ...[
                       Row(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Expanded(
-                            flex: 2,
                             child: viewOrEdit(
                               key: 'assignee',
                               label: 'Giao cho',
@@ -2502,7 +2554,6 @@ class _RepairOrdersListScreenState extends State<RepairOrdersListScreen> {
                           ),
                           const SizedBox(width: 8),
                           Expanded(
-                            flex: 3,
                             child: Builder(builder: (context) {
                               // Trạng thái luôn cho sửa (kể cả đơn đã trả máy) —
                               // để đổi ngược trạng thái hoặc chọn nhầm đơn.
@@ -2527,6 +2578,41 @@ class _RepairOrdersListScreenState extends State<RepairOrdersListScreen> {
                               );
                             }),
                           ),
+                          // Nút chọn ngày thanh toán đặt NGAY SAU ô trạng thái (cùng hàng)
+                          // khi đơn đã trả máy — 3 ô trên hàng này bằng nhau.
+                          if (status == 'delivered') ...[
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: viewOrEdit(
+                                key: 'paid_at',
+                                label: 'Ngày thanh toán',
+                                hasValue: paidAt != null,
+                                alwaysEditable: true,
+                                viewChild: Text(paidAt == null ? '—' : _dateFmt.format(paidAt!), style: const TextStyle(fontSize: 14)),
+                                editChild: SizedBox(
+                                  width: double.infinity,
+height: 46,
+                                  child: OutlinedButton.icon(
+                                    onPressed: () async {
+                                      final picked = await showDatePicker(
+                                        context: ctx,
+                                        initialDate: paidAt ?? DateTime.now(),
+                                        firstDate: DateTime(2020),
+                                        lastDate: DateTime(2100),
+                                        locale: const Locale('vi'),
+                                      );
+                                      if (picked != null) setStateDialog(() => paidAt = picked);
+                                    },
+                                    icon: const Icon(Icons.calendar_today, size: 16),
+                                    label: Text(paidAt == null ? 'Chọn Ngày' : 'Ngày: ${_shortDateFmt.format(paidAt!)}', maxLines: 1, overflow: TextOverflow.ellipsis),
+                                    style: OutlinedButton.styleFrom(
+                                      padding: const EdgeInsets.symmetric(horizontal: 12),
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ],
                         ],
                       ),
                     ],
@@ -2578,8 +2664,8 @@ class _RepairOrdersListScreenState extends State<RepairOrdersListScreen> {
                       Row(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
+                          // Ô giá tiền & hình thức thanh toán bằng nhau (cân đối với Giao cho/Trạng thái).
                           Expanded(
-                            flex: 2,
                             child: viewOrEdit(
                               key: 'price',
                               label: 'Giá tiền',
@@ -2590,7 +2676,6 @@ class _RepairOrdersListScreenState extends State<RepairOrdersListScreen> {
                           ),
                           const SizedBox(width: 10),
                           Expanded(
-                            flex: 3,
                             child: viewOrEdit(
                               key: 'payment',
                               label: 'Hình thức thanh toán',
@@ -2623,72 +2708,6 @@ class _RepairOrdersListScreenState extends State<RepairOrdersListScreen> {
                                   const DropdownMenuItem(value: 'transfer', child: Text('C.Khoản')),
                                 ],
                                 onChanged: (v) => setStateDialog(() => paymentMethod = v),
-                              ),
-                            ),
-                          ),
-                          if (status == 'delivered' && !dlgAndroid) ...[
-                            const SizedBox(width: 10),
-                            Expanded(
-                              flex: 3,
-                              child: viewOrEdit(
-                                key: 'paid_at',
-                                label: 'Ngày thanh toán',
-                                hasValue: paidAt != null,
-                                alwaysEditable: true,
-                                viewChild: Text(paidAt == null ? '—' : _dateFmt.format(paidAt!), style: const TextStyle(fontSize: 14)),
-                                editChild: FittedBox(
-                                  fit: BoxFit.scaleDown,
-                                  alignment: Alignment.centerLeft,
-                                  child: OutlinedButton.icon(
-                                    onPressed: () async {
-                                      final picked = await showDatePicker(
-                                        context: ctx,
-                                        initialDate: paidAt ?? DateTime.now(),
-                                        firstDate: DateTime(2020),
-                                        lastDate: DateTime(2100),
-                                        locale: const Locale('vi'),
-                                      );
-                                      if (picked != null) setStateDialog(() => paidAt = picked);
-                                    },
-                                    icon: const Icon(Icons.calendar_today, size: 14),
-                                    label: Text(paidAt == null ? 'Chọn ngày T.Toán' : 'Ngày thanh toán: ${_dateFmt.format(paidAt!)}'),
-                                  ),
-                                ),
-                              ),
-                            ),
-                          ],
-                        ],
-                      ),
-                    ],
-                    if (status == 'delivered' && dlgAndroid) ...[
-                      const SizedBox(height: 8),
-                      Row(
-                        mainAxisAlignment: MainAxisAlignment.end,
-                        children: [
-                          Flexible(
-                            child: viewOrEdit(
-                              key: 'paid_at',
-                              label: 'Ngày thanh toán',
-                              hasValue: paidAt != null,
-                              alwaysEditable: true,
-                              viewChild: Text(paidAt == null ? '—' : _dateFmt.format(paidAt!), style: const TextStyle(fontSize: 16)),
-                              editChild: FittedBox(
-                                fit: BoxFit.scaleDown,
-                                alignment: Alignment.centerLeft,
-                                child: OutlinedButton.icon(
-                                  onPressed: () async {
-                                    final picked = await showDatePicker(
-                                      context: ctx,
-                                      initialDate: paidAt ?? DateTime.now(),
-                                      firstDate: DateTime(2020),
-                                      lastDate: DateTime(2100),
-                                      locale: const Locale('vi'),
-                                    );
-                                    if (picked != null) setStateDialog(() => paidAt = picked);
-                                  },
-                                  icon: const Icon(Icons.calendar_today, size: 14),
-                                  label: Text(paidAt == null ? 'Chọn ngày T.Toán' : 'Ngày thanh toán: ${_dateFmt.format(paidAt!)}'),
-                                ),
                               ),
                             ),
                           ),
@@ -2746,8 +2765,14 @@ class _RepairOrdersListScreenState extends State<RepairOrdersListScreen> {
                   onPressed: saving
                       ? null
                       : () async {
-                          if (nameCtrl.text.trim().isEmpty) {
-                            setStateDialog(() => error = 'Vui lòng nhập tên khách hàng.');
+                          // Đơn chỉ được tạo khi đủ thông tin bắt buộc: tên khách,
+                          // model máy (và hình thức thanh toán nếu "đã trả máy").
+                          // Gom đủ lỗi vào 1 thông báo để biết chính xác còn thiếu gì.
+                          final missing = <String>[];
+                          if (nameCtrl.text.trim().isEmpty) missing.add('tên khách hàng');
+                          if (!isEditing && modelCtrl.text.trim().isEmpty) missing.add('model máy');
+                          if (missing.isNotEmpty) {
+                            setStateDialog(() => error = 'Vui lòng nhập ${missing.join(', ')}.');
                             return;
                           }
                           if (status == 'delivered' && paymentMethod == null) {
@@ -3681,7 +3706,9 @@ class _RepairOrdersListScreenState extends State<RepairOrdersListScreen> {
                                     uid: uid,
                                     paymentMethod: paymentMethod,
                                     amount: amount,
-                                    transactionDate: o.paidAt ?? o.receivedAt,
+                                    // Ngày giao dịch = ngày thanh toán đã chọn trong dialog
+                                    // (paidAt ?? hôm nay), khớp paid_at ghi ở trên.
+                                    transactionDate: paidAt ?? DateTime.now(),
                                   );
                                 }
                               }
@@ -3932,9 +3959,10 @@ class _RepairOrdersListScreenState extends State<RepairOrdersListScreen> {
         final amount = order.finalCost > 0 ? order.finalCost : order.estimatedCost;
         if (amount > 0) {
           final uid = SupabaseService.currentUser?.id ?? '';
-          // Dùng ngày thanh toán (paidAt) nếu có, fallback ngày nhận đơn.
-          // Tránh dùng DateTime.now()导致 giao dịch bị gom nhầm vào ngày hiện tại
-          // thay vì ngày đơn thực sự được ghi nhận.
+          // Ngày giao dịch = thời điểm trả máy/thanh toán (DateTime.now()),
+          // khớp paid_at vừa ghi ở trên. Không dùng receivedAt: ngày khách
+          // mang máy tới sẽ gom doanh thu vào tháng cũ làm Dashboard/Báo cáo
+          // mất phiếu trong tháng hiện tại.
           await _recordDeliveredRevenue(
             orderId: order.id,
             orderCode: order.code,
@@ -3943,7 +3971,7 @@ class _RepairOrdersListScreenState extends State<RepairOrdersListScreen> {
             uid: uid,
             paymentMethod: paymentMethod,
             amount: amount,
-            transactionDate: order.paidAt ?? order.receivedAt,
+            transactionDate: DateTime.now(),
           );
         }
       }
@@ -4228,7 +4256,21 @@ class _RepairOrdersListScreenState extends State<RepairOrdersListScreen> {
           ),
         ),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Đóng')),
+          Row(children: [
+            Expanded(
+              child: ElevatedButton(
+                onPressed: () => Navigator.pop(ctx),
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: const Color(0xFFFEE2E2),
+                  foregroundColor: const Color(0xFFB91C1C),
+                  elevation: 0,
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                ),
+                child: const Text('Đóng', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600)),
+              ),
+            ),
+            const Expanded(child: SizedBox.shrink()),
+          ]),
         ],
       ),
     );
@@ -4701,30 +4743,29 @@ class _RepairOrdersListScreenState extends State<RepairOrdersListScreen> {
             ],
           ]),
           actions: [
-            TextButton(
-              onPressed: saving ? null : () => Navigator.pop(ctx),
-              child: const Text('Hủy'),
-            ),
-            ElevatedButton(
-              onPressed: saving ? null : () async {
-                final v = num.tryParse(ctrl.text.trim().replaceAll('.', ''));
-                if (v == null || v <= 0) {
-                  setStateDialog(() => error = 'Nhập giá tiền hợp lệ.');
-                  return;
-                }
-                setStateDialog(() { saving = true; error = null; });
-                try {
-                  await SupabaseService.client.from('repair_orders').update({
-                    editingFinal ? 'final_cost' : 'estimated_cost': v,
-                  }).eq('id', order.id);
-                  if (ctx.mounted) Navigator.pop(ctx);
-                } catch (e) {
-                  setStateDialog(() { saving = false; error = 'Lỗi: ${friendlyError(e)}'; });
-                }
-              },
-              child: saving
-                  ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2))
-                  : const Text('Lưu'),
+            DialogActionRow(
+              onCancel: saving ? null : () => Navigator.pop(ctx),
+              primaryButton: ElevatedButton(
+                onPressed: saving ? null : () async {
+                  final v = num.tryParse(ctrl.text.trim().replaceAll('.', ''));
+                  if (v == null || v <= 0) {
+                    setStateDialog(() => error = 'Nhập giá tiền hợp lệ.');
+                    return;
+                  }
+                  setStateDialog(() { saving = true; error = null; });
+                  try {
+                    await SupabaseService.client.from('repair_orders').update({
+                      editingFinal ? 'final_cost' : 'estimated_cost': v,
+                    }).eq('id', order.id);
+                    if (ctx.mounted) Navigator.pop(ctx);
+                  } catch (e) {
+                    setStateDialog(() { saving = false; error = 'Lỗi: ${friendlyError(e)}'; });
+                  }
+                },
+                child: saving
+                    ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2))
+                    : const Text('Lưu'),
+              ),
             ),
           ],
         ),
