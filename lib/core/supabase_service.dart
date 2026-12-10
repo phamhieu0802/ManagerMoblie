@@ -127,21 +127,241 @@ class SupabaseService {
   /// PostgREST cắt mỗi request ở max-rows (mặc định 1000). Query không phân
   /// trang sẽ sót mọi dòng sau mốc đó.
   static const int postgrestPageSize = 1000;
+  static int _realtimeChannelSeq = 0;
 
-  /// Lặp `.range` cho tới khi một trang ngắn hơn [pageSize]. [buildPage] phải
-  /// gắn `order` ổn định rồi `.range(from, to)` (to inclusive).
+  /// Lặp `.range` cho tới khi server trả về trang rỗng (`rows.isEmpty`).
+  /// [buildPage] phải gắn `order` ổn định (thêm tie-breaker `id`) rồi `.range(from, to)`.
+  /// Dùng `offset += rows.length` thay vì dừng sớm khi `rows.length < pageSize`
+  /// để vẫn lấy đủ ngay cả khi PostgREST `db-max-rows` được cấu hình nhỏ hơn
+  /// [pageSize] (vd 500), và tự refresh JWT nếu hết hạn giữa chừng.
   static Future<List<Map<String, dynamic>>> fetchAllPages(
     Future<dynamic> Function(int from, int to) buildPage, {
     int pageSize = postgrestPageSize,
   }) async {
     final all = <Map<String, dynamic>>[];
-    for (var offset = 0; offset < 1000000; offset += pageSize) {
-      final page = await buildPage(offset, offset + pageSize - 1);
+    var offset = 0;
+    while (offset < 1000000) {
+      final page = await withRetryOnAuthError(
+        () => buildPage(offset, offset + pageSize - 1),
+      );
       final rows = List<Map<String, dynamic>>.from(page as List);
+      if (rows.isEmpty) break;
       all.addAll(rows);
-      if (rows.length < pageSize) break;
+      offset += rows.length;
     }
     return all;
+  }
+
+  /// Thay thế cho `.from(table).stream(primaryKey: ...)` (vốn chỉ query 1 lần
+  /// tối đa 1000 dòng đầu từ PostgREST). Stream này:
+  /// 1. Tải toàn bộ dữ liệu bằng [fetchAllPages] (không giới hạn 1000 dòng).
+  /// 2. Lắng nghe `postgres_changes` (INSERT/UPDATE/DELETE) để cập nhật ngay
+  ///    trên bộ nhớ mà không phải tải lại cả bảng.
+  /// 3. Tự kết nối lại khi rớt mạng/hết JWT (bọc bởi [autoReconnectStream]) và
+  ///    tải lại đầy đủ khi socket reconnect.
+  static Stream<List<Map<String, dynamic>>> paginatedRealtimeStream({
+    required String table,
+    required Future<dynamic> Function(int from, int to) buildPage,
+    String primaryKey = 'id',
+    String label = 'realtime_paged',
+    PostgresChangeFilter? realtimeFilter,
+    bool Function(Map<String, dynamic> row)? rowFilter,
+    int Function(Map<String, dynamic> a, Map<String, dynamic> b)? comparator,
+  }) {
+    return autoReconnectStream<List<Map<String, dynamic>>>(() {
+      late final StreamController<List<Map<String, dynamic>>> controller;
+      RealtimeChannel? channel;
+      var cancelled = false;
+      var wasSubscribed = false;
+      var streamData = <Map<String, dynamic>>[];
+
+      void emitCurrent() {
+        if (cancelled || controller.isClosed) return;
+        if (comparator != null) {
+          streamData.sort(comparator);
+        }
+        controller.add(List<Map<String, dynamic>>.from(streamData));
+      }
+
+      Future<void> loadAll() async {
+        try {
+          final rows = await fetchAllPages(buildPage);
+          if (cancelled || controller.isClosed) return;
+          streamData = rowFilter == null ? rows : rows.where(rowFilter).toList();
+          emitCurrent();
+        } catch (e, st) {
+          if (!cancelled && !controller.isClosed) {
+            controller.addError(e, st);
+          }
+        }
+      }
+
+      controller = StreamController<List<Map<String, dynamic>>>(
+        onListen: () {
+          final topic = 'paged_${table}_${++_realtimeChannelSeq}';
+          channel = client.channel(topic);
+          channel!
+              .onPostgresChanges(
+                event: PostgresChangeEvent.all,
+                schema: 'public',
+                table: table,
+                filter: realtimeFilter,
+                callback: (payload) {
+                  if (cancelled) return;
+                  switch (payload.eventType) {
+                    case PostgresChangeEvent.insert:
+                      final rec = Map<String, dynamic>.from(payload.newRecord);
+                      if (rowFilter != null && !rowFilter(rec)) return;
+                      final idx = streamData.indexWhere(
+                        (r) => r[primaryKey] == rec[primaryKey],
+                      );
+                      if (idx >= 0) {
+                        streamData[idx] = rec;
+                      } else {
+                        streamData.add(rec);
+                      }
+                      emitCurrent();
+                      break;
+                    case PostgresChangeEvent.update:
+                      final rec = Map<String, dynamic>.from(payload.newRecord);
+                      final idx = streamData.indexWhere(
+                        (r) => r[primaryKey] == rec[primaryKey],
+                      );
+                      if (rowFilter != null && !rowFilter(rec)) {
+                        if (idx >= 0) {
+                          streamData.removeAt(idx);
+                          emitCurrent();
+                        }
+                        return;
+                      }
+                      if (idx >= 0) {
+                        streamData[idx] = rec;
+                      } else {
+                        streamData.add(rec);
+                      }
+                      emitCurrent();
+                      break;
+                    case PostgresChangeEvent.delete:
+                      final oldRec = payload.oldRecord;
+                      final pkVal = oldRec[primaryKey];
+                      final before = streamData.length;
+                      streamData.removeWhere((r) => r[primaryKey] == pkVal);
+                      if (streamData.length != before) {
+                        emitCurrent();
+                      }
+                      break;
+                    case PostgresChangeEvent.all:
+                      break;
+                  }
+                },
+              )
+              .subscribe((status, [error]) {
+                if (cancelled || controller.isClosed) return;
+                switch (status) {
+                  case RealtimeSubscribeStatus.subscribed:
+                    if (wasSubscribed) {
+                      unawaited(loadAll());
+                    }
+                    wasSubscribed = true;
+                    break;
+                  case RealtimeSubscribeStatus.timedOut:
+                  case RealtimeSubscribeStatus.channelError:
+                    controller.addError(
+                      RealtimeSubscribeException(status, error),
+                    );
+                    break;
+                  case RealtimeSubscribeStatus.closed:
+                    if (!cancelled) {
+                      controller.addError(
+                        RealtimeSubscribeException(status, error),
+                      );
+                    }
+                    break;
+                }
+              });
+          unawaited(loadAll());
+        },
+        onCancel: () {
+          cancelled = true;
+          final ch = channel;
+          channel = null;
+          if (ch != null) {
+            unawaited(client.removeChannel(ch));
+          }
+          if (!controller.isClosed) {
+            unawaited(controller.close());
+          }
+        },
+      );
+
+      return controller.stream;
+    }, label: label);
+  }
+
+  /// Stream tín hiệu nhẹ chỉ lắng nghe thay đổi bảng qua `postgres_changes`
+  /// (không tải 1000 dòng ban đầu như `.stream()`), dùng cho các màn hình tự
+  /// query bằng [fetchAllPages] khi có thay đổi (VD: Dashboard, Báo cáo S1A).
+  static Stream<void> tableChangeSignalStream({
+    required String table,
+    String label = 'signal',
+  }) {
+    return autoReconnectStream<void>(() {
+      late final StreamController<void> controller;
+      RealtimeChannel? channel;
+      var cancelled = false;
+      var wasSubscribed = false;
+
+      controller = StreamController<void>(
+        onListen: () {
+          final topic = 'sig_${table}_${++_realtimeChannelSeq}';
+          channel = client.channel(topic);
+          channel!
+              .onPostgresChanges(
+                event: PostgresChangeEvent.all,
+                schema: 'public',
+                table: table,
+                callback: (_) {
+                  if (!cancelled && !controller.isClosed) {
+                    controller.add(null);
+                  }
+                },
+              )
+              .subscribe((status, [error]) {
+                if (cancelled || controller.isClosed) return;
+                switch (status) {
+                  case RealtimeSubscribeStatus.subscribed:
+                    if (wasSubscribed) {
+                      controller.add(null);
+                    }
+                    wasSubscribed = true;
+                    break;
+                  case RealtimeSubscribeStatus.timedOut:
+                  case RealtimeSubscribeStatus.channelError:
+                  case RealtimeSubscribeStatus.closed:
+                    if (!cancelled) {
+                      controller.addError(
+                        RealtimeSubscribeException(status, error),
+                      );
+                    }
+                    break;
+                }
+              });
+        },
+        onCancel: () {
+          cancelled = true;
+          final ch = channel;
+          channel = null;
+          if (ch != null) {
+            unawaited(client.removeChannel(ch));
+          }
+          if (!controller.isClosed) {
+            unawaited(controller.close());
+          }
+        },
+      );
+
+      return controller.stream;
+    }, label: label);
   }
 
   /// Thực thi query, tự động refresh + retry 1 lần nếu lỗi auth.

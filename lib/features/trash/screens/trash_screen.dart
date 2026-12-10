@@ -35,8 +35,16 @@ class _TrashScreenState extends State<TrashScreen> {
 
   late final Map<TrashKind, Stream<List<Map<String, dynamic>>>> _streams = {
     for (final k in TrashKind.values)
-      k: autoReconnectStream(
-        () => SupabaseService.client.from(k.table).stream(primaryKey: ['id']),
+      k: SupabaseService.paginatedRealtimeStream(
+        table: k.table,
+        buildPage: (from, to) => SupabaseService.client
+            .from(k.table)
+            .select()
+            .not('deleted_at', 'is', null)
+            .order('deleted_at', ascending: false)
+            .order('id', ascending: true)
+            .range(from, to),
+        rowFilter: (r) => r['deleted_at'] != null,
         label: 'trash_${k.table}',
       ),
   };

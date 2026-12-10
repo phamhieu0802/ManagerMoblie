@@ -81,13 +81,20 @@ Future<Map<String, dynamic>?> _showSupplierPicker(BuildContext parentCtx) async 
               ),
               Expanded(
                 child: StreamBuilder<List<Map<String, dynamic>>>(
-                  stream: autoReconnectStream(
-                      () => SupabaseService.client
-                          .from('debts')
-                          .stream(primaryKey: ['id'])
-                          .eq('type', 'supplier')
-                          .order('contact_name'),
-                      label: 'debts_dlg'),
+                  stream: SupabaseService.paginatedRealtimeStream(
+                    table: 'debts',
+                    buildPage: (from, to) => SupabaseService.client
+                        .from('debts')
+                        .select()
+                        .eq('type', 'supplier')
+                        .order('contact_name', ascending: true)
+                        .order('id', ascending: true)
+                        .range(from, to),
+                    rowFilter: (r) => r['type'] == 'supplier',
+                    comparator: (a, b) => (a['contact_name']?.toString() ?? '')
+                        .compareTo(b['contact_name']?.toString() ?? ''),
+                    label: 'debts_dlg',
+                  ),
                   builder: (context, snap) {
                     final all = (snap.data ?? []).toList();
                     final q = searchCtrl.text.trim().toLowerCase();
@@ -145,11 +152,16 @@ class _InventoryListScreenState extends State<InventoryListScreen> {
   @override
   void initState() {
     super.initState();
-    _stream = autoReconnectStream(
-      () => SupabaseService.client
+    _stream = SupabaseService.paginatedRealtimeStream(
+      table: 'inventory_parts',
+      buildPage: (from, to) => SupabaseService.client
           .from('inventory_parts')
-          .stream(primaryKey: ['id'])
-          .order('name'),
+          .select()
+          .order('name', ascending: true)
+          .order('id', ascending: true)
+          .range(from, to),
+      comparator: (a, b) => (a['name']?.toString() ?? '')
+          .compareTo(b['name']?.toString() ?? ''),
       label: 'inventory_parts',
     );
     _catStream = autoReconnectStream(
@@ -159,12 +171,18 @@ class _InventoryListScreenState extends State<InventoryListScreen> {
           .order('name'),
       label: 'part_categories_kho',
     );
-    _inStream = autoReconnectStream(
-      () => SupabaseService.client
+    _inStream = SupabaseService.paginatedRealtimeStream(
+      table: 'inventory_transactions',
+      buildPage: (from, to) => SupabaseService.client
           .from('inventory_transactions')
-          .stream(primaryKey: ['id'])
+          .select()
           .eq('type', 'in')
-          .order('created_at', ascending: false),
+          .order('created_at', ascending: false)
+          .order('id', ascending: true)
+          .range(from, to),
+      rowFilter: (r) => r['type'] == 'in',
+      comparator: (a, b) => (b['created_at']?.toString() ?? '')
+          .compareTo(a['created_at']?.toString() ?? ''),
       label: 'inventory_in_kho',
     );
   }
@@ -176,8 +194,15 @@ class _InventoryListScreenState extends State<InventoryListScreen> {
   }
 
   Future<String> _generateSku(String storeId) async {
-    final existing = await SupabaseService.client.from('inventory_parts').select('id').eq('store_id', storeId);
-    var seq = (existing as List).length + 1;
+    final existing = await SupabaseService.fetchAllPages((from, to) {
+      return SupabaseService.client
+          .from('inventory_parts')
+          .select('id')
+          .eq('store_id', storeId)
+          .order('id', ascending: true)
+          .range(from, to);
+    });
+    var seq = existing.length + 1;
     for (var attempt = 0; attempt < 5; attempt++) {
       final sku = 'LK-${seq.toString().padLeft(6, '0')}';
       final exists = await SupabaseService.client
@@ -281,9 +306,18 @@ class _InventoryListScreenState extends State<InventoryListScreen> {
           ),
           const SizedBox(height: 8),
           StreamBuilder<List<Map<String, dynamic>>>(
-            stream: autoReconnectStream(
-                () => SupabaseService.client.from('inventory_parts').stream(primaryKey: ['id']).order('name'),
-                label: 'inventory_parts_add'),
+            stream: SupabaseService.paginatedRealtimeStream(
+              table: 'inventory_parts',
+              buildPage: (from, to) => SupabaseService.client
+                  .from('inventory_parts')
+                  .select()
+                  .order('name', ascending: true)
+                  .order('id', ascending: true)
+                  .range(from, to),
+              comparator: (a, b) => (a['name']?.toString() ?? '')
+                  .compareTo(b['name']?.toString() ?? ''),
+              label: 'inventory_parts_add',
+            ),
             builder: (context, snap) {
               final parts = (snap.data ?? []).where((p) => p['deleted_at'] == null).toList();
               final labels = <String, Map<String, dynamic>>{
@@ -895,9 +929,18 @@ class _InventoryListScreenState extends State<InventoryListScreen> {
       },
       escIsDirty: () => items.isNotEmpty || nccCtrl.text.trim().isNotEmpty,
       contentBuilder: (ctx, setStateDialog) => StreamBuilder<List<Map<String, dynamic>>>(
-        stream: autoReconnectStream(
-            () => SupabaseService.client.from('inventory_parts').stream(primaryKey: ['id']).order('name'),
-            label: 'inventory_parts_stockin'),
+        stream: SupabaseService.paginatedRealtimeStream(
+          table: 'inventory_parts',
+          buildPage: (from, to) => SupabaseService.client
+              .from('inventory_parts')
+              .select()
+              .order('name', ascending: true)
+              .order('id', ascending: true)
+              .range(from, to),
+          comparator: (a, b) => (a['name']?.toString() ?? '')
+              .compareTo(b['name']?.toString() ?? ''),
+          label: 'inventory_parts_stockin',
+        ),
         builder: (context, snap) {
           final allParts = (snap.data ?? []).where((p) => p['deleted_at'] == null).toList();
           final labels = <String, Map<String, dynamic>>{
@@ -1971,11 +2014,16 @@ class _StockCountScreenState extends State<_StockCountScreen> {
       body: SafeArea(
         top: false,
         child: RealtimeStreamView<List<Map<String, dynamic>>>(
-          stream: autoReconnectStream(
-            () => SupabaseService.client
+          stream: SupabaseService.paginatedRealtimeStream(
+            table: 'inventory_parts',
+            buildPage: (from, to) => SupabaseService.client
                 .from('inventory_parts')
-                .stream(primaryKey: ['id'])
-                .order('name'),
+                .select()
+                .order('name', ascending: true)
+                .order('id', ascending: true)
+                .range(from, to),
+            comparator: (a, b) => (a['name']?.toString() ?? '')
+                .compareTo(b['name']?.toString() ?? ''),
             label: 'inventory_parts_dlg',
           ),
           builder: (context, rows) {
@@ -2110,10 +2158,14 @@ class _BulkPriceUpdateScreenState extends State<_BulkPriceUpdateScreen> {
       return;
     }
     try {
-      var rows = await SupabaseService.client
-          .from('inventory_parts')
-          .select('id, name, sku, unit_cost');
-      final all = List<Map<String, dynamic>>.from(rows as List);
+      final all = await SupabaseService.fetchAllPages((from, to) {
+        return SupabaseService.client
+            .from('inventory_parts')
+            .select('id, name, sku, unit_cost, category_id, deleted_at')
+            .isFilter('deleted_at', null)
+            .order('id', ascending: true)
+            .range(from, to);
+      });
       var filtered = all.where((r) => r['deleted_at'] == null).toList();
       if (_categoryId != null) {
         filtered = filtered.where((r) => r['category_id'] == _categoryId).toList();

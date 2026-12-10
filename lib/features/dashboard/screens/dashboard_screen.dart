@@ -43,8 +43,14 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
   @override
   void initState() {
     super.initState();
-    _ordersStream = autoReconnectStream(
-      () => SupabaseService.client.from('repair_orders').stream(primaryKey: ['id']),
+    _ordersStream = SupabaseService.paginatedRealtimeStream(
+      table: 'repair_orders',
+      buildPage: (from, to) => SupabaseService.client
+          .from('repair_orders')
+          .select()
+          .order('received_at', ascending: false)
+          .order('id', ascending: true)
+          .range(from, to),
       label: 'dashboard_orders',
     );
   }
@@ -173,11 +179,8 @@ class _ThuChiChartSectionState extends State<_ThuChiChartSection> {
     // nhận được event INSERT (stream không filter của Thu chi hoạt động bình
     // thường). Subscription chỉ là tín hiệu reload — dữ liệu vẫn do
     // _loadTransactions() query với filter cửa hàng.
-    _txSub = autoReconnectStream(
-      () => SupabaseService.client
-          .from('transactions')
-          .stream(primaryKey: ['id'])
-          .order('created_at', ascending: false),
+    _txSub = SupabaseService.tableChangeSignalStream(
+      table: 'transactions',
       label: 'dashboard_tx',
     ).listen((_) { if (mounted) setState(() => _txRevision++); });
   }
@@ -208,13 +211,9 @@ class _ThuChiChartSectionState extends State<_ThuChiChartSection> {
       // sau đó dùng _txDate() (ưu tiên transaction_date) để nhóm đúng ngày TT.
       final wideStart = DateTime.utc(_year - 1, 12, 1);
       final wideEnd = DateTime.utc(_year + 1, 2, 1);
-      // PostgREST có giới hạn max-rows (mặc định 1000) trên MỖI request. Query
-      // nhiều tháng mà không phân trang sẽ bị cắt mất các dòng sau (hay gặp
-      // nhất là phiếu mới tạo) -> Dashboard "sót phiếu" dù dữ liệu đã có trong
-      // DB. Fetch theo trang với order ổn định để lấy đủ toàn bộ.
-      const pageSize = 1000;
-      final rows = <Map<String, dynamic>>[];
-      for (var offset = 0; offset < 100000; offset += pageSize) {
+      // PostgREST có giới hạn max-rows (mặc định 1000) trên MỖI request. Dùng
+      // fetchAllPages với order ổn định để lấy đủ toàn bộ, không sót phiếu.
+      final rows = await SupabaseService.fetchAllPages((from, to) {
         dynamic query = SupabaseService.client
             .from('transactions')
             .select('id, type, amount, category, description, transaction_date, created_at, created_by')
@@ -225,14 +224,11 @@ class _ThuChiChartSectionState extends State<_ThuChiChartSection> {
         if (_targetTechId != null) {
           query = query.eq('created_by', _targetTechId!);
         }
-        final page = await query
+        return query
             .order('created_at', ascending: true)
             .order('id', ascending: true)
-            .range(offset, offset + pageSize - 1);
-        final pageRows = List<Map<String, dynamic>>.from(page as List);
-        rows.addAll(pageRows);
-        if (pageRows.length < pageSize) break;
-      }
+            .range(from, to);
+      });
       for (final r in rows) {
         final d = _txDate(r);
         if (d == null || d.year != _year) continue;

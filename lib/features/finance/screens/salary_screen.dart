@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart' show rootBundle, MethodChannel;
 import 'package:intl/intl.dart';
 import 'package:file_selector/file_selector.dart';
+import 'package:path_provider/path_provider.dart';
 import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
 import '../../../core/app_toast.dart';
@@ -123,8 +124,8 @@ class _SalaryViewState extends State<SalaryView> {
             .eq('status', 'delivered')
             .isFilter('deleted_at', null)
             .or('payment_method.neq.debt,payment_method.is.null')
-            .gte('delivered_at', _period.start.toIso8601String())
-            .lt('delivered_at', _period.end.toIso8601String())
+            .gte('delivered_at', _period.start.toUtc().toIso8601String())
+            .lt('delivered_at', _period.end.toUtc().toIso8601String())
             .order('delivered_at', ascending: true)
             .order('id', ascending: true)
             .range(from, to);
@@ -798,6 +799,64 @@ class TechCommission {
 class ReportSection extends StatefulWidget {
   const ReportSection({super.key});
 
+  /// Gom danh sách đơn đã trả máy theo tháng (1..12) theo giờ local.
+  static Map<int, List<Map<String, dynamic>>> groupS1aOrdersByMonth(
+    List<Map<String, dynamic>> orders, {
+    int? month,
+  }) {
+    final result = <int, List<Map<String, dynamic>>>{};
+    for (final o in orders) {
+      final dt = DateTime.tryParse(o['delivered_at']?.toString() ?? '')?.toLocal();
+      if (dt == null) continue;
+      // Nếu chọn tháng cụ thể thì chỉ lấy tháng đó (theo giờ local).
+      if (month != null && dt.month != month) continue;
+      result.putIfAbsent(dt.month, () => []).add(o);
+    }
+    return result;
+  }
+
+  /// Tạo file PDF mẫu S1a-HKD từ toàn bộ [orders] (hỗ trợ >1000 phiếu không
+  /// bị giới hạn `maxPages = 20` mặc định của `pw.MultiPage`).
+  static Future<List<int>> buildS1aPdfBytes({
+    required List<Map<String, dynamic>> orders,
+    required int year,
+    int? month,
+    required bool groupByDay,
+    Map<String, dynamic>? storeInfo,
+    required pw.Font font,
+    required pw.Font bold,
+  }) async {
+    final pdf = pw.Document();
+    final monthlyGroups = groupS1aOrdersByMonth(orders, month: month);
+    final sortedMonths = monthlyGroups.keys.toList()..sort();
+
+    for (final m in sortedMonths) {
+      final monthOrders = monthlyGroups[m]!;
+      if (monthOrders.isEmpty) continue;
+      final period = 'Tháng $m năm $year';
+      // maxPages mặc định của pw.MultiPage là 20 (~800 phiếu), sẽ ném
+      // TooManyPagesException khi xuất nhiều hơn 1000 phiếu.
+      final estimatedPages = (monthOrders.length / 20).ceil() + 20;
+      pdf.addPage(
+        pw.MultiPage(
+          pageFormat: PdfPageFormat.a4,
+          margin: const pw.EdgeInsets.all(40),
+          maxPages: estimatedPages < 10000 ? 10000 : estimatedPages,
+          build: (ctx) => _ReportSectionState._buildPdfPageStatic(
+            font: font,
+            bold: bold,
+            orders: monthOrders,
+            period: period,
+            groupByDay: groupByDay,
+            storeInfo: storeInfo,
+          ),
+        ),
+      );
+    }
+
+    return pdf.save();
+  }
+
   @override
   State<ReportSection> createState() => _ReportSectionState();
 }
@@ -808,6 +867,7 @@ class _ReportSectionState extends State<ReportSection> {
   bool _groupByDay = false;
   List<Map<String, dynamic>> _orders = [];
   bool _loading = false;
+  bool _exporting = false;
   Map<String, dynamic>? _storeInfo;
   String _statusText = '';
   StreamSubscription? _ordersSub;
@@ -820,11 +880,8 @@ class _ReportSectionState extends State<ReportSection> {
     _fetchData();
     // IndexedStack giữ widget sống khi chuyển tab nên initState không chạy lại.
     // Lắng nghe thay đổi repair_orders để báo cáo tự refresh khi có đơn mới/trả máy.
-    _ordersSub = autoReconnectStream(
-      () => SupabaseService.client
-          .from('repair_orders')
-          .stream(primaryKey: ['id'])
-          .order('created_at', ascending: false),
+    _ordersSub = SupabaseService.tableChangeSignalStream(
+      table: 'repair_orders',
       label: 'report_orders',
     ).listen((_) {
       if (!mounted) return;
@@ -868,8 +925,8 @@ class _ReportSectionState extends State<ReportSection> {
           .single();
       final storeId = profile['store_id'];
 
-      // PostgREST cắt mỗi request ở 1000 dòng. Không phân trang thì xem trước
-      // và file S1A sót mọi phiếu sau mốc đó.
+      // PostgREST cắt mỗi request ở max-rows (mặc định 1000). Lặp toàn bộ các
+      // trang bằng fetchAllPages để xem trước và xuất S1A không sót phiếu nào.
       final rows = await SupabaseService.fetchAllPages((from, to) {
         dynamic query = SupabaseService.client
             .from('repair_orders')
@@ -880,14 +937,14 @@ class _ReportSectionState extends State<ReportSection> {
             .or('payment_method.neq.debt,payment_method.is.null');
 
         if (_month != null) {
-          final start = DateTime(_year, _month!, 1);
-          final end = DateTime(_year, _month! + 1, 1);
+          final start = DateTime(_year, _month!, 1).toUtc();
+          final end = DateTime(_year, _month! + 1, 1).toUtc();
           query = query
               .gte('delivered_at', start.toIso8601String())
               .lt('delivered_at', end.toIso8601String());
         } else {
-          final start = DateTime(_year, 1, 1);
-          final end = DateTime(_year + 1, 1, 1);
+          final start = DateTime(_year, 1, 1).toUtc();
+          final end = DateTime(_year + 1, 1, 1).toUtc();
           query = query
               .gte('delivered_at', start.toIso8601String())
               .lt('delivered_at', end.toIso8601String());
@@ -899,7 +956,7 @@ class _ReportSectionState extends State<ReportSection> {
             .range(from, to);
       });
 
-      final orderList = (rows as List).map((r) => <String, dynamic>{
+      final orderList = rows.map((r) => <String, dynamic>{
         'code': r['code'],
         'delivered_at': r['delivered_at'],
         'final_cost': r['final_cost'],
@@ -907,15 +964,21 @@ class _ReportSectionState extends State<ReportSection> {
         'payment_method': r['payment_method'],
       }).toList();
 
+      final totalRev = orderList.fold<num>(0, (s, o) => s + _revOf(o));
+      if (!mounted) return;
       setState(() {
         _orders = orderList;
-        _statusText = '${_orders.length} đơn đã trả máy';
+        _statusText = '${_orders.length} đơn đã trả máy · ${_currency.format(totalRev)}';
       });
     } catch (e) {
-      _statusText = 'Lỗi: ${friendlyError(e)}';
-      if (quiet && mounted) setState(() {});
+      if (mounted) {
+        setState(() {
+          _statusText = 'Lỗi: ${friendlyError(e)}';
+        });
+      }
+    } finally {
+      if (mounted && !quiet) setState(() => _loading = false);
     }
-    if (mounted && !quiet) setState(() => _loading = false);
   }
 
   Future<void> _exportPdf() async {
@@ -923,61 +986,66 @@ class _ReportSectionState extends State<ReportSection> {
       if (mounted) showToast(context, 'Không có dữ liệu để xuất');
       return;
     }
+    if (_exporting) return;
 
-    // Đảm bảo đã load thông tin cửa hàng
-    if (_storeInfo == null) {
-      try {
-        final profile = await SupabaseService.client
-            .from('profiles')
-            .select('store_id')
-            .eq('id', SupabaseService.currentUser?.id ?? '')
-            .single();
-        final store = await SupabaseService.client
-            .from('stores')
-            .select('name, address, phone, tax_code')
-            .eq('id', profile['store_id'])
-            .single();
-        _storeInfo = Map<String, dynamic>.from(store);
-      } catch (e) {
-        if (mounted) showToast(context, 'Không thể tải thông tin cửa hàng: ${friendlyError(e)}', error: true);
-        return;
-      }
-    }
-
+    setState(() => _exporting = true);
     try {
-      final pdf = pw.Document();
+      // Đảm bảo đã load thông tin cửa hàng
+      if (_storeInfo == null) {
+        try {
+          final profile = await SupabaseService.client
+              .from('profiles')
+              .select('store_id')
+              .eq('id', SupabaseService.currentUser?.id ?? '')
+              .single();
+          final store = await SupabaseService.client
+              .from('stores')
+              .select('name, address, phone, tax_code')
+              .eq('id', profile['store_id'])
+              .single();
+          _storeInfo = Map<String, dynamic>.from(store);
+        } catch (e) {
+          if (mounted) showToast(context, 'Không thể tải thông tin cửa hàng: ${friendlyError(e)}', error: true);
+          return;
+        }
+      }
+
       final font = await _loadFont();
       final bold = await _loadBoldFont();
-
-      final monthlyGroups = _groupOrdersByMonth();
-
-      for (final entry in monthlyGroups.entries) {
-        final monthOrders = entry.value;
-        if (monthOrders.isEmpty) continue;
-        final period = 'Tháng ${entry.key} năm $_year';
-        pdf.addPage(
-          pw.MultiPage(
-            pageFormat: PdfPageFormat.a4,
-            margin: const pw.EdgeInsets.all(40),
-            build: (ctx) => _buildPdfPage(font, bold, monthOrders, period),
-          ),
-        );
-      }
+      final pdfBytes = await ReportSection.buildS1aPdfBytes(
+        orders: _orders,
+        year: _year,
+        month: _month,
+        groupByDay: _groupByDay,
+        storeInfo: _storeInfo,
+        font: font,
+        bold: bold,
+      );
 
       final fileName = 'S1A_${_year}${_month != null ? '_${_month!.toString().padLeft(2, '0')}' : ''}.pdf';
 
       if (Platform.isAndroid) {
         const channel = MethodChannel('com.phonerepair.phone_repair_shop/save_file');
-        final saved = await channel.invokeMethod<String>('savePdf', {
-          'bytes': await pdf.save(),
-          'fileName': fileName,
-        });
+        final tmpDir = await getTemporaryDirectory();
+        final tmpFile = File('${tmpDir.path}${Platform.pathSeparator}$fileName');
+        await tmpFile.writeAsBytes(pdfBytes, flush: true);
+        String? saved;
+        try {
+          saved = await channel.invokeMethod<String>('savePdf', {
+            'sourcePath': tmpFile.path,
+            'fileName': fileName,
+          });
+        } finally {
+          if (tmpFile.existsSync()) {
+            try { await tmpFile.delete(); } catch (_) {}
+          }
+        }
         if (!mounted) return;
         if (saved == null) {
           showToast(context, 'Đã hủy xuất PDF');
           return;
         }
-        showToast(context, 'Đã xuất: $saved');
+        showToast(context, 'Đã xuất (${_orders.length} phiếu): $saved');
         return;
       }
 
@@ -994,23 +1062,13 @@ class _ReportSectionState extends State<ReportSection> {
       }
 
       final file = File(saveLocation.path);
-      await file.writeAsBytes(await pdf.save());
-      if (mounted) showToast(context, 'Đã xuất: ${saveLocation.path}');
+      await file.writeAsBytes(pdfBytes, flush: true);
+      if (mounted) showToast(context, 'Đã xuất (${_orders.length} phiếu): ${saveLocation.path}');
     } catch (e) {
       if (mounted) showToast(context, 'Lỗi xuất PDF: ${friendlyError(e)}', error: true);
+    } finally {
+      if (mounted) setState(() => _exporting = false);
     }
-  }
-
-  Map<int, List<Map<String, dynamic>>> _groupOrdersByMonth() {
-    final result = <int, List<Map<String, dynamic>>>{};
-    for (final o in _orders) {
-      final dt = DateTime.tryParse(o['delivered_at'] ?? '');
-      if (dt == null) continue;
-      // Nếu chọn tháng cụ thể thì chỉ lấy tháng đó
-      if (_month != null && dt.month != _month) continue;
-      result.putIfAbsent(dt.month, () => []).add(o);
-    }
-    return result;
   }
 
   Future<pw.Font> _loadFont() async {
@@ -1031,15 +1089,22 @@ class _ReportSectionState extends State<ReportSection> {
     }
   }
 
-  List<pw.Widget> _buildPdfPage(pw.Font font, pw.Font bold, List<Map<String, dynamic>> orders, String period) {
+  static List<pw.Widget> _buildPdfPageStatic({
+    required pw.Font font,
+    required pw.Font bold,
+    required List<Map<String, dynamic>> orders,
+    required String period,
+    required bool groupByDay,
+    Map<String, dynamic>? storeInfo,
+  }) {
     final style = pw.TextStyle(font: font, fontSize: 9);
     final boldStyle = pw.TextStyle(font: bold, fontSize: 9);
     final titleStyle = pw.TextStyle(font: bold, fontSize: 13);
     final smallStyle = pw.TextStyle(font: font, fontSize: 7);
 
-    final storeName = _storeInfo?['name'] as String? ?? '.............................';
-    final storeAddress = _storeInfo?['address'] as String? ?? '.............................................';
-    final taxCode = _storeInfo?['tax_code'] as String? ?? '........................................';
+    final storeName = storeInfo?['name'] as String? ?? '.............................';
+    final storeAddress = storeInfo?['address'] as String? ?? '.............................................';
+    final taxCode = storeInfo?['tax_code'] as String? ?? '........................................';
 
     final rows = <pw.Widget>[
       pw.Row(crossAxisAlignment: pw.CrossAxisAlignment.start, children: [
@@ -1071,10 +1136,10 @@ class _ReportSectionState extends State<ReportSection> {
       pw.SizedBox(height: 10),
     ];
 
-    if (_groupByDay) {
-      rows.add(_buildGroupedPdfTable(font, bold, orders));
+    if (groupByDay) {
+      rows.add(_buildGroupedPdfTableStatic(font, bold, orders));
     } else {
-      rows.add(_buildDetailedPdfTable(font, bold, orders));
+      rows.addAll(_buildDetailedPdfTablesStatic(font, bold, orders));
     }
 
     rows.add(pw.SizedBox(height: 30));
@@ -1091,7 +1156,11 @@ class _ReportSectionState extends State<ReportSection> {
     return rows;
   }
 
-  pw.Widget _buildDetailedPdfTable(pw.Font font, pw.Font bold, List<Map<String, dynamic>> orders) {
+  static List<pw.Widget> _buildDetailedPdfTablesStatic(
+    pw.Font font,
+    pw.Font bold,
+    List<Map<String, dynamic>> orders,
+  ) {
     final style = pw.TextStyle(font: font, fontSize: 8);
     final boldStyle = pw.TextStyle(font: bold, fontSize: 8);
     final border = pw.TableBorder.all(color: PdfColors.black, width: 0.5);
@@ -1106,40 +1175,56 @@ class _ReportSectionState extends State<ReportSection> {
       child: pw.Text(text, style: style, textAlign: align),
     );
 
-    final tableRows = <pw.TableRow>[
-      pw.TableRow(children: [hCell('Ngày tháng'), hCell('Diễn giải'), hCell('Số tiền')]),
-      pw.TableRow(children: [hCell('A'), hCell('B'), hCell('1')]),
-    ];
-
+    // Chia nhỏ thành nhiều Table (mỗi bảng tối đa 250 dòng) để layout PDF
+    // không bị quá tải bộ nhớ khi xuất hàng nghìn phiếu.
+    const chunkSize = 250;
+    final widgets = <pw.Widget>[];
     num total = 0;
-    for (final o in orders) {
-      final date = o['delivered_at'] != null
-          ? _dateFmt.format(DateTime.tryParse(o['delivered_at']) ?? DateTime.now())
-          : '';
-      final amount = _revOf(o);
-      total += amount;
-      final desc = 'Thu tiền sửa chữa ${o['code'] ?? ''}';
-      tableRows.add(pw.TableRow(children: [
-        dCell(date),
-        dCell(desc, align: pw.TextAlign.left),
-        dCell(_fmtPdfMoney(amount), align: pw.TextAlign.right),
-      ]));
+
+    for (var start = 0; start < orders.length; start += chunkSize) {
+      final end = (start + chunkSize).clamp(0, orders.length);
+      final isFirst = start == 0;
+      final isLast = end == orders.length;
+      final tableRows = <pw.TableRow>[
+        if (isFirst) ...[
+          pw.TableRow(children: [hCell('Ngày tháng'), hCell('Diễn giải'), hCell('Số tiền')]),
+          pw.TableRow(children: [hCell('A'), hCell('B'), hCell('1')]),
+        ],
+      ];
+
+      for (var i = start; i < end; i++) {
+        final o = orders[i];
+        final dt = DateTime.tryParse(o['delivered_at']?.toString() ?? '')?.toLocal();
+        final date = dt != null ? _dateFmt.format(dt) : '';
+        final amount = _revOf(o);
+        total += amount;
+        final desc = 'Thu tiền sửa chữa ${o['code'] ?? ''}';
+        tableRows.add(pw.TableRow(children: [
+          dCell(date),
+          dCell(desc, align: pw.TextAlign.left),
+          dCell(_fmtPdfMoneyStatic(amount), align: pw.TextAlign.right),
+        ]));
+      }
+
+      if (isLast) {
+        tableRows.add(pw.TableRow(children: [
+          dCell(''),
+          dCell('Tổng cộng (${orders.length} phiếu)', align: pw.TextAlign.center),
+          dCell(_fmtPdfMoneyStatic(total), align: pw.TextAlign.right),
+        ]));
+      }
+
+      widgets.add(pw.Table(border: border, columnWidths: {
+        0: const pw.FlexColumnWidth(1),
+        1: const pw.FlexColumnWidth(5),
+        2: const pw.FlexColumnWidth(3),
+      }, children: tableRows));
     }
 
-    tableRows.add(pw.TableRow(children: [
-      dCell(''),
-      dCell('Tổng cộng', align: pw.TextAlign.center),
-      dCell(_fmtPdfMoney(total), align: pw.TextAlign.right),
-    ]));
-
-    return pw.Table(border: border, columnWidths: {
-      0: const pw.FlexColumnWidth(1),
-      1: const pw.FlexColumnWidth(5),
-      2: const pw.FlexColumnWidth(3),
-    }, children: tableRows);
+    return widgets;
   }
 
-  pw.Widget _buildGroupedPdfTable(pw.Font font, pw.Font bold, List<Map<String, dynamic>> orders) {
+  static pw.Widget _buildGroupedPdfTableStatic(pw.Font font, pw.Font bold, List<Map<String, dynamic>> orders) {
     final style = pw.TextStyle(font: font, fontSize: 8);
     final boldStyle = pw.TextStyle(font: bold, fontSize: 8);
     final border = pw.TableBorder.all(color: PdfColors.black, width: 0.5);
@@ -1156,9 +1241,8 @@ class _ReportSectionState extends State<ReportSection> {
 
     final grouped = <String, List<Map<String, dynamic>>>{};
     for (final o in orders) {
-      final key = o['delivered_at'] != null
-          ? _dateFmt.format(DateTime.tryParse(o['delivered_at']) ?? DateTime.now())
-          : 'Không rõ';
+      final dt = DateTime.tryParse(o['delivered_at']?.toString() ?? '')?.toLocal();
+      final key = dt != null ? _dateFmt.format(dt) : 'Không rõ';
       grouped.putIfAbsent(key, () => []).add(o);
     }
 
@@ -1175,14 +1259,14 @@ class _ReportSectionState extends State<ReportSection> {
       tableRows.add(pw.TableRow(children: [
         dCell(entry.key),
         dCell(desc, align: pw.TextAlign.left),
-        dCell(_fmtPdfMoney(dayTotal), align: pw.TextAlign.right),
+        dCell(_fmtPdfMoneyStatic(dayTotal), align: pw.TextAlign.right),
       ]));
     }
 
     tableRows.add(pw.TableRow(children: [
       dCell(''),
       dCell('Tổng cộng', align: pw.TextAlign.center),
-      dCell(_fmtPdfMoney(grandTotal), align: pw.TextAlign.right),
+      dCell(_fmtPdfMoneyStatic(grandTotal), align: pw.TextAlign.right),
     ]));
 
     return pw.Table(border: border, columnWidths: {
@@ -1192,7 +1276,7 @@ class _ReportSectionState extends State<ReportSection> {
     }, children: tableRows);
   }
 
-  String _fmtPdfMoney(num n) {
+  static String _fmtPdfMoneyStatic(num n) {
     if (n == 0) return '0';
     final s = n.toStringAsFixed(0);
     final parts = <String>[];
@@ -1259,12 +1343,14 @@ class _ReportSectionState extends State<ReportSection> {
           onSelectionChanged: (s) => setState(() => _groupByDay = s.first),
         ),
         const SizedBox(height: 8),
-        Text(_statusText, style: TextStyle(color: Colors.black54, fontSize: 13)),
+        Text(_statusText, style: const TextStyle(color: Colors.black54, fontSize: 13)),
         const SizedBox(height: 8),
         ElevatedButton.icon(
-          icon: const Icon(Icons.picture_as_pdf, size: 18),
-          label: const Text('Xuất PDF'),
-          onPressed: _loading ? null : _exportPdf,
+          icon: _exporting
+              ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2))
+              : const Icon(Icons.picture_as_pdf, size: 18),
+          label: Text(_exporting ? 'Đang tạo PDF...' : 'Xuất PDF'),
+          onPressed: (_loading || _exporting) ? null : _exportPdf,
         ),
         if (_loading) ...[
           const SizedBox(height: 12),
@@ -1272,8 +1358,8 @@ class _ReportSectionState extends State<ReportSection> {
         ],
         if (_orders.isNotEmpty) ...[
           const SizedBox(height: 16),
-          const Text('Xem trước', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13)),
-          const SizedBox(height: 4),
+          Text('Xem trước (${_orders.length} phiếu)', style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13)),
+          const SizedBox(height: 6),
           _buildPreviewTable(),
         ],
       ],
@@ -1285,64 +1371,102 @@ class _ReportSectionState extends State<ReportSection> {
     return _buildDetailedPreview();
   }
 
-  Widget _buildDetailedPreview() {
-    return SingleChildScrollView(
-      scrollDirection: Axis.horizontal,
-      child: DataTable(
-        columnSpacing: 12,
-        dataRowMinHeight: 32,
-        dataRowMaxHeight: 40,
-        columns: const [
-          DataColumn(label: Text('Ngày tháng', style: TextStyle(fontWeight: FontWeight.w600, fontSize: 11))),
-          DataColumn(label: Text('Diễn giải', style: TextStyle(fontWeight: FontWeight.w600, fontSize: 11))),
-          DataColumn(label: Text('Số tiền', style: TextStyle(fontWeight: FontWeight.w600, fontSize: 11))),
+  Widget _buildVirtualizedTable(List<({String date, String desc, num amount})> items) {
+    final total = items.fold<num>(0, (s, it) => s + it.amount);
+    final listHeight = (MediaQuery.of(context).size.height * 0.52).clamp(280.0, 540.0);
+    return Container(
+      decoration: BoxDecoration(
+        border: Border.all(color: Colors.grey.shade300),
+        borderRadius: BorderRadius.circular(8),
+      ),
+      child: Column(
+        children: [
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+            decoration: BoxDecoration(
+              color: Colors.grey.shade100,
+              borderRadius: const BorderRadius.vertical(top: Radius.circular(8)),
+              border: Border(bottom: BorderSide(color: Colors.grey.shade300)),
+            ),
+            child: const Row(
+              children: [
+                SizedBox(width: 78, child: Text('Ngày tháng', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 11))),
+                Expanded(child: Text('Diễn giải', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 11))),
+                SizedBox(width: 92, child: Text('Số tiền', textAlign: TextAlign.right, style: TextStyle(fontWeight: FontWeight.w700, fontSize: 11))),
+              ],
+            ),
+          ),
+          SizedBox(
+            height: listHeight,
+            child: Scrollbar(
+              child: ListView.separated(
+                itemCount: items.length,
+                separatorBuilder: (_, __) => Divider(height: 1, color: Colors.grey.shade200),
+                itemBuilder: (_, i) {
+                  final row = items[i];
+                  return Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+                    child: Row(
+                      children: [
+                        SizedBox(width: 78, child: Text(row.date, style: const TextStyle(fontSize: 11))),
+                        Expanded(child: Text(row.desc, style: const TextStyle(fontSize: 11), maxLines: 2, overflow: TextOverflow.ellipsis)),
+                        SizedBox(width: 92, child: Text(_currency.format(row.amount), textAlign: TextAlign.right, style: const TextStyle(fontSize: 11))),
+                      ],
+                    ),
+                  );
+                },
+              ),
+            ),
+          ),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+            decoration: BoxDecoration(
+              color: Colors.grey.shade50,
+              borderRadius: const BorderRadius.vertical(bottom: Radius.circular(8)),
+              border: Border(top: BorderSide(color: Colors.grey.shade300)),
+            ),
+            child: Row(
+              children: [
+                const SizedBox(width: 78, child: Text('Tổng cộng', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 11))),
+                Expanded(child: Text('${items.length} dòng', style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 11, color: Colors.black54))),
+                SizedBox(width: 92, child: Text(_currency.format(total), textAlign: TextAlign.right, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 11))),
+              ],
+            ),
+          ),
         ],
-        rows: _orders.map((o) {
-          final date = o['delivered_at'] != null
-              ? _dateFmt.format(DateTime.tryParse(o['delivered_at']) ?? DateTime.now())
-              : '';
-          final amount = _revOf(o);
-      final desc = 'Thu tiền sửa chữa ${o['code'] ?? ''}';
-          return DataRow(cells: [
-            DataCell(Text(date, style: const TextStyle(fontSize: 11))),
-            DataCell(Text(desc, style: const TextStyle(fontSize: 11), maxLines: 2, overflow: TextOverflow.ellipsis)),
-            DataCell(Text('${_currency.format(amount)}', style: const TextStyle(fontSize: 11))),
-          ]);
-        }).toList(),
       ),
     );
+  }
+
+  Widget _buildDetailedPreview() {
+    final items = _orders.map((o) {
+      final dt = DateTime.tryParse(o['delivered_at']?.toString() ?? '')?.toLocal();
+      final date = dt != null ? _dateFmt.format(dt) : '';
+      return (
+        date: date,
+        desc: 'Thu tiền sửa chữa ${o['code'] ?? ''}',
+        amount: _revOf(o),
+      );
+    }).toList();
+    return _buildVirtualizedTable(items);
   }
 
   Widget _buildGroupedPreview() {
     final grouped = <String, List<Map<String, dynamic>>>{};
     for (final o in _orders) {
-      final key = o['delivered_at'] != null
-          ? _dateFmt.format(DateTime.tryParse(o['delivered_at']) ?? DateTime.now())
-          : 'Không rõ';
+      final dt = DateTime.tryParse(o['delivered_at']?.toString() ?? '')?.toLocal();
+      final key = dt != null ? _dateFmt.format(dt) : 'Không rõ';
       grouped.putIfAbsent(key, () => []).add(o);
     }
-    return SingleChildScrollView(
-      scrollDirection: Axis.horizontal,
-      child: DataTable(
-        columnSpacing: 12,
-        dataRowMinHeight: 32,
-        dataRowMaxHeight: 40,
-        columns: const [
-          DataColumn(label: Text('Ngày tháng', style: TextStyle(fontWeight: FontWeight.w600, fontSize: 11))),
-          DataColumn(label: Text('Diễn giải', style: TextStyle(fontWeight: FontWeight.w600, fontSize: 11))),
-          DataColumn(label: Text('Số tiền', style: TextStyle(fontWeight: FontWeight.w600, fontSize: 11))),
-        ],
-        rows: grouped.entries.map((e) {
-          final dayTotal = e.value.fold<num>(0, (s, o) => s + _revOf(o));
-          final desc = 'Thu tiền sửa chữa (${e.value.length} phiếu)';
-          return DataRow(cells: [
-            DataCell(Text(e.key, style: const TextStyle(fontSize: 11))),
-            DataCell(Text(desc, style: const TextStyle(fontSize: 11), maxLines: 2, overflow: TextOverflow.ellipsis)),
-            DataCell(Text('${_currency.format(dayTotal)}', style: const TextStyle(fontSize: 11))),
-          ]);
-        }).toList(),
-      ),
-    );
+    final items = grouped.entries.map((e) {
+      final dayTotal = e.value.fold<num>(0, (s, o) => s + _revOf(o));
+      return (
+        date: e.key,
+        desc: 'Thu tiền sửa chữa (${e.value.length} phiếu)',
+        amount: dayTotal,
+      );
+    }).toList();
+    return _buildVirtualizedTable(items);
   }
 }
 
@@ -1394,11 +1518,16 @@ class _SalaryHistorySectionState extends State<SalaryHistorySection> {
         const Text('Lịch sử trả lương', style: TextStyle(fontWeight: FontWeight.w700)),
         const SizedBox(height: 8),
         RealtimeStreamView<List<Map<String, dynamic>>>(
-          stream: autoReconnectStream(
-            () => SupabaseService.client
+          stream: SupabaseService.paginatedRealtimeStream(
+            table: 'salary_payments',
+            buildPage: (from, to) => SupabaseService.client
                 .from('salary_payments')
-                .stream(primaryKey: ['id'])
-                .order('created_at', ascending: false),
+                .select()
+                .order('created_at', ascending: false)
+                .order('id', ascending: true)
+                .range(from, to),
+            comparator: (a, b) => (b['created_at']?.toString() ?? '')
+                .compareTo(a['created_at']?.toString() ?? ''),
             label: 'salary_payments',
           ),
           builder: (context, rows) {

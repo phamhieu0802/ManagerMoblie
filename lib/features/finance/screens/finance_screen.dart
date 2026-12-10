@@ -263,11 +263,14 @@ class _TransactionsTabState extends State<_TransactionsTab> {
   void initState() {
     super.initState();
     _selectedYear = DateTime.now().year;
-    _stream = autoReconnectStream(
-      () => SupabaseService.client
+    _stream = SupabaseService.paginatedRealtimeStream(
+      table: 'transactions',
+      buildPage: (from, to) => SupabaseService.client
           .from('transactions')
-          .stream(primaryKey: ['id'])
-          .order('transaction_date', ascending: false),
+          .select()
+          .order('transaction_date', ascending: false)
+          .order('id', ascending: true)
+          .range(from, to),
       label: 'transactions',
     );
   }
@@ -1012,7 +1015,18 @@ class _DebtsTabState extends State<_DebtsTab> {
   Widget build(BuildContext context) {
     return Scaffold(
       body: RealtimeStreamView<List<Map<String, dynamic>>>(
-        stream: autoReconnectStream(() => SupabaseService.client.from('debts').stream(primaryKey: ['id']).order('contact_name'), label: 'debts'),
+        stream: SupabaseService.paginatedRealtimeStream(
+          table: 'debts',
+          buildPage: (from, to) => SupabaseService.client
+              .from('debts')
+              .select()
+              .order('contact_name', ascending: true)
+              .order('id', ascending: true)
+              .range(from, to),
+          comparator: (a, b) => (a['contact_name']?.toString() ?? '')
+              .compareTo(b['contact_name']?.toString() ?? ''),
+          label: 'debts',
+        ),
         builder: (context, rows) {
           final filtered = rows.where((r) => r['type'] == _debtType && r['deleted_at'] == null).toList();
           final allRows = rows.where((r) => r['deleted_at'] == null).toList();

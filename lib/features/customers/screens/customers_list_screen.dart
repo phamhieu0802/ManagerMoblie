@@ -34,18 +34,28 @@ class _CustomersListScreenState extends State<CustomersListScreen> {
   @override
   void initState() {
     super.initState();
-    _customersStream = autoReconnectStream(
-      () => SupabaseService.client
+    _customersStream = SupabaseService.paginatedRealtimeStream(
+      table: 'customers',
+      buildPage: (from, to) => SupabaseService.client
           .from('customers')
-          .stream(primaryKey: ['id'])
-          .order('created_at', ascending: false),
+          .select()
+          .order('created_at', ascending: false)
+          .order('id', ascending: true)
+          .range(from, to),
+      comparator: (a, b) => (b['created_at']?.toString() ?? '')
+          .compareTo(a['created_at']?.toString() ?? ''),
       label: 'customers',
     );
-    _suppliersStream = autoReconnectStream(
-      () => SupabaseService.client
+    _suppliersStream = SupabaseService.paginatedRealtimeStream(
+      table: 'debts',
+      buildPage: (from, to) => SupabaseService.client
           .from('debts')
-          .stream(primaryKey: ['id'])
-          .order('contact_name'),
+          .select()
+          .order('contact_name', ascending: true)
+          .order('id', ascending: true)
+          .range(from, to),
+      comparator: (a, b) => (a['contact_name']?.toString() ?? '')
+          .compareTo(b['contact_name']?.toString() ?? ''),
       label: 'suppliers',
     );
   }
@@ -225,13 +235,16 @@ class _CustomersListScreenState extends State<CustomersListScreen> {
       final storeId = (await SupabaseService.client.from('profiles')
           .select('store_id').eq('id', SupabaseService.currentUser?.id ?? '').single())['store_id'];
       // Repair orders
-      final orders = await SupabaseService.client
-          .from('repair_orders')
-          .select('id, code, device_model, issue_description, final_cost, status, received_at, customer_id')
-          .eq('store_id', storeId)
-          .eq('customer_id', c['id'])
-          .order('received_at', ascending: false);
-      repairOrders = List<Map<String, dynamic>>.from(orders);
+      repairOrders = await SupabaseService.fetchAllPages((from, to) {
+        return SupabaseService.client
+            .from('repair_orders')
+            .select('id, code, device_model, issue_description, final_cost, status, received_at, customer_id')
+            .eq('store_id', storeId)
+            .eq('customer_id', c['id'])
+            .order('received_at', ascending: false)
+            .order('id', ascending: true)
+            .range(from, to);
+      });
       orderCount = repairOrders.length;
       for (final o in repairOrders) {
         if (o['status'] == 'delivered') totalSpent += (o['final_cost'] as num?) ?? 0;
@@ -817,13 +830,17 @@ class _CustomersListScreenState extends State<CustomersListScreen> {
     try {
       final storeId = (await SupabaseService.client.from('profiles')
           .select('store_id').eq('id', SupabaseService.currentUser?.id ?? '').single())['store_id'];
-      final orders = await SupabaseService.client
-          .from('repair_orders')
-          .select('final_cost, status')
-          .eq('store_id', storeId)
-          .eq('customer_id', customerId);
+      final orders = await SupabaseService.fetchAllPages((from, to) {
+        return SupabaseService.client
+            .from('repair_orders')
+            .select('id, final_cost, status')
+            .eq('store_id', storeId)
+            .eq('customer_id', customerId)
+            .order('id', ascending: true)
+            .range(from, to);
+      });
       num spent = 0;
-      for (final o in (orders as List)) {
+      for (final o in orders) {
         if (o['status'] == 'delivered') spent += (o['final_cost'] as num?) ?? 0;
       }
       num debt = 0;

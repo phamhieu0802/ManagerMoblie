@@ -26,7 +26,18 @@ class SuppliersScreen extends StatelessWidget {
         ],
       ),
       body: RealtimeStreamView<List<Map<String, dynamic>>>(
-        stream: autoReconnectStream(() => SupabaseService.client.from('debts').stream(primaryKey: ['id']).order('contact_name'), label: 'suppliers'),
+        stream: SupabaseService.paginatedRealtimeStream(
+          table: 'debts',
+          buildPage: (from, to) => SupabaseService.client
+              .from('debts')
+              .select()
+              .order('contact_name', ascending: true)
+              .order('id', ascending: true)
+              .range(from, to),
+          comparator: (a, b) => (a['contact_name']?.toString() ?? '')
+              .compareTo(b['contact_name']?.toString() ?? ''),
+          label: 'suppliers',
+        ),
         builder: (context, rows) {
           final suppliers = rows.where((d) => d['type'] == 'supplier').toList();
           if (suppliers.isEmpty) {

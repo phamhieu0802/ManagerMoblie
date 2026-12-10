@@ -83,20 +83,28 @@ class _RepairOrdersListScreenState extends State<RepairOrdersListScreen> {
     _ordersController = StreamController<List<Map<String, dynamic>>>.broadcast();
     // Bọc autoReconnectStream: khi socket rớt làm stream lỗi (timedOut),
     // stream tự kết nối lại thay vì chết vĩnh viễn cho tới khi mở lại màn hình.
-    _ordersSub = autoReconnectStream(
-      () => SupabaseService.client
+    _ordersSub = SupabaseService.paginatedRealtimeStream(
+      table: 'repair_orders',
+      buildPage: (from, to) => SupabaseService.client
           .from('repair_orders')
-          .stream(primaryKey: ['id'])
-          .order('received_at', ascending: false),
+          .select()
+          .order('received_at', ascending: false)
+          .order('id', ascending: true)
+          .range(from, to),
+      comparator: (a, b) => (b['received_at']?.toString() ?? '')
+          .compareTo(a['received_at']?.toString() ?? ''),
       label: 'repair_orders',
     ).listen(_ordersController.add, onError: (Object e) {
       if (!_ordersController.isClosed) _ordersController.addError(e);
     });
     _customersController = StreamController<List<Map<String, dynamic>>>.broadcast();
-    _customersSub = autoReconnectStream(
-      () => SupabaseService.client
+    _customersSub = SupabaseService.paginatedRealtimeStream(
+      table: 'customers',
+      buildPage: (from, to) => SupabaseService.client
           .from('customers')
-          .stream(primaryKey: ['id']),
+          .select()
+          .order('id', ascending: true)
+          .range(from, to),
       label: 'customers',
     ).listen(_customersController!.add, onError: (Object e) {
       if (_customersController != null && !_customersController!.isClosed) {
@@ -139,14 +147,18 @@ class _RepairOrdersListScreenState extends State<RepairOrdersListScreen> {
     super.dispose();
   }
 
-  /// Tải lại danh sách đơn từ server, đẩy vào [_ordersController] để màn hình
-  /// cập nhật ngay cả khi realtime không phát sự kiện.
+  /// Tải lại danh sách đơn từ server (phân trang toàn bộ), đẩy vào [_ordersController]
+  /// để màn hình cập nhật ngay cả khi realtime không phát sự kiện.
   Future<void> _reloadOrders() async {
     try {
-      final rows = await SupabaseService.client
-          .from('repair_orders')
-          .select()
-          .order('received_at', ascending: false);
+      final rows = await SupabaseService.fetchAllPages((from, to) {
+        return SupabaseService.client
+            .from('repair_orders')
+            .select()
+            .order('received_at', ascending: false)
+            .order('id', ascending: true)
+            .range(from, to);
+      });
       if (!_ordersController.isClosed) _ordersController.add(rows);
     } catch (_) {
       // Bỏ qua: realtime (nếu còn sống) sẽ tự cập nhật, hoặc lần kéo-tải lại sau sẽ thử tiếp.
@@ -1461,7 +1473,18 @@ class _RepairOrdersListScreenState extends State<RepairOrdersListScreen> {
                 ),
                 Expanded(
                   child: StreamBuilder<List<Map<String, dynamic>>>(
-                    stream: autoReconnectStream(() => SupabaseService.client.from('inventory_parts').stream(primaryKey: ['id']).order('name'), label: 'inventory_parts_dlg'),
+                    stream: SupabaseService.paginatedRealtimeStream(
+                      table: 'inventory_parts',
+                      buildPage: (from, to) => SupabaseService.client
+                          .from('inventory_parts')
+                          .select()
+                          .order('name', ascending: true)
+                          .order('id', ascending: true)
+                          .range(from, to),
+                      comparator: (a, b) => (a['name']?.toString() ?? '')
+                          .compareTo(b['name']?.toString() ?? ''),
+                      label: 'inventory_parts_dlg',
+                    ),
                     builder: (context, snap) {
                       final all = (snap.data ?? []).where((p) => p['deleted_at'] == null).toList();
                       final q = searchCtrl.text.trim().toLowerCase();
@@ -1697,11 +1720,15 @@ class _RepairOrdersListScreenState extends State<RepairOrdersListScreen> {
     // Gợi ý Model: gộp danh sách model đã từng nhập ở cửa hàng này + danh sách phổ biến.
     var modelSuggestions = _commonDeviceModels.toList();
     try {
-      final rows = await SupabaseService.client
-          .from('repair_orders')
-          .select('device_model')
-          .eq('store_id', storeId);
-      final existingModels = (rows as List)
+      final rows = await SupabaseService.fetchAllPages((from, to) {
+        return SupabaseService.client
+            .from('repair_orders')
+            .select('id, device_model')
+            .eq('store_id', storeId)
+            .order('id', ascending: true)
+            .range(from, to);
+      });
+      final existingModels = rows
           .map((r) => r['device_model'] as String?)
           .whereType<String>()
           .where((s) => s.trim().isNotEmpty)
@@ -1713,14 +1740,19 @@ class _RepairOrdersListScreenState extends State<RepairOrdersListScreen> {
     // Nhãn dạng "Tên (SĐT)" để phân biệt các khách trùng tên.
     final customerByLabel = <String, Map<String, dynamic>>{};
     try {
-      final rows = await SupabaseService.client
-          .from('customers')
-          .select('id, name, phone, customer_type, deleted_at')
-          .eq('store_id', storeId);
-      for (final c in (rows as List).where((c) => c['deleted_at'] == null)) {
+      final rows = await SupabaseService.fetchAllPages((from, to) {
+        return SupabaseService.client
+            .from('customers')
+            .select('id, name, phone, customer_type, deleted_at')
+            .eq('store_id', storeId)
+            .isFilter('deleted_at', null)
+            .order('id', ascending: true)
+            .range(from, to);
+      });
+      for (final c in rows) {
         final phone = (c['phone'] ?? '').toString();
         final label = phone.isNotEmpty ? '${c['name']} ($phone)' : c['name'] as String;
-        customerByLabel[label] = c as Map<String, dynamic>;
+        customerByLabel[label] = c;
       }
     } catch (_) {}
     void applyPickedCustomerLabel(String label) {
@@ -3238,7 +3270,18 @@ height: 46,
                 ),
                 Expanded(
                   child: StreamBuilder<List<Map<String, dynamic>>>(
-                    stream: autoReconnectStream(() => SupabaseService.client.from('customers').stream(primaryKey: ['id']).order('name'), label: 'customers_dlg'),
+                    stream: SupabaseService.paginatedRealtimeStream(
+                      table: 'customers',
+                      buildPage: (from, to) => SupabaseService.client
+                          .from('customers')
+                          .select()
+                          .order('name', ascending: true)
+                          .order('id', ascending: true)
+                          .range(from, to),
+                      comparator: (a, b) => (a['name']?.toString() ?? '')
+                          .compareTo(b['name']?.toString() ?? ''),
+                      label: 'customers_dlg',
+                    ),
                     builder: (context, snap) {
                       final all = (snap.data ?? [])
                           .where((c) => c['deleted_at'] == null)
@@ -3325,11 +3368,20 @@ height: 46,
                 ),
                 Expanded(
                   child: StreamBuilder<List<Map<String, dynamic>>>(
-                    stream: autoReconnectStream(() => SupabaseService.client
-                        .from('debts')
-                        .stream(primaryKey: ['id'])
-                        .eq('type', 'supplier')
-                        .order('contact_name'), label: 'debts_dlg'),
+                    stream: SupabaseService.paginatedRealtimeStream(
+                      table: 'debts',
+                      buildPage: (from, to) => SupabaseService.client
+                          .from('debts')
+                          .select()
+                          .eq('type', 'supplier')
+                          .order('contact_name', ascending: true)
+                          .order('id', ascending: true)
+                          .range(from, to),
+                      rowFilter: (r) => r['type'] == 'supplier',
+                      comparator: (a, b) => (a['contact_name']?.toString() ?? '')
+                          .compareTo(b['contact_name']?.toString() ?? ''),
+                      label: 'debts_dlg',
+                    ),
                     builder: (context, snap) {
                       final all = (snap.data ?? []).toList();
                       final q = searchCtrl.text.trim().toLowerCase();
@@ -3371,13 +3423,17 @@ height: 46,
     final dayStart = DateTime(now.year, now.month, now.day);
     final dayEnd = dayStart.add(const Duration(days: 1));
 
-    final todayOrders = await SupabaseService.client
-        .from('repair_orders')
-        .select('id')
-        .eq('store_id', storeId)
-        .gte('received_at', dayStart.toIso8601String())
-        .lt('received_at', dayEnd.toIso8601String());
-    var seq = (todayOrders as List).length + 1;
+    final todayOrders = await SupabaseService.fetchAllPages((from, to) {
+      return SupabaseService.client
+          .from('repair_orders')
+          .select('id')
+          .eq('store_id', storeId)
+          .gte('received_at', dayStart.toUtc().toIso8601String())
+          .lt('received_at', dayEnd.toUtc().toIso8601String())
+          .order('id', ascending: true)
+          .range(from, to);
+    });
+    var seq = todayOrders.length + 1;
 
     for (var attempt = 0; attempt < 5; attempt++) {
       final code = 'SC$datePart${seq.toString().padLeft(3, '0')}';
@@ -4425,14 +4481,22 @@ height: 46,
             groups.putIfAbsent(dateKey, () => []).add(order);
           }
 
+          final listItems = <Object>[];
+          for (final entry in groups.entries) {
+            listItems.add(entry);
+            listItems.addAll(entry.value);
+          }
+
           return RefreshIndicator(
             onRefresh: _reloadOrders,
-            child: ListView(
+            child: ListView.builder(
               physics: const AlwaysScrollableScrollPhysics(),
               padding: const EdgeInsets.fromLTRB(10, 8, 10, 96),
-              children: [
-                for (final entry in groups.entries) ...[
-                  Padding(
+              itemCount: listItems.length,
+              itemBuilder: (context, index) {
+                final item = listItems[index];
+                if (item is MapEntry<String, List<RepairOrder>>) {
+                  return Padding(
                     padding: const EdgeInsets.fromLTRB(6, 14, 6, 6),
                     child: Row(
                       mainAxisAlignment: MainAxisAlignment.spaceBetween,
@@ -4447,10 +4511,10 @@ height: 46,
                               children: [
                                 Text(
                                   _sortByPaidDate
-                                      ? (entry.key == 'Chưa thanh toán' || entry.key == 'Đang xử lý' || entry.key == 'Khác'
-                                          ? entry.key
-                                           : 'Ngày TT: ${entry.key}')
-                                       : 'Ngày tạo: ${entry.key}',
+                                      ? (item.key == 'Chưa thanh toán' || item.key == 'Đang xử lý' || item.key == 'Khác'
+                                          ? item.key
+                                           : 'Ngày TT: ${item.key}')
+                                       : 'Ngày tạo: ${item.key}',
                                   style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13, color: Color(0xFF2563EB)),
                                 ),
                                 const SizedBox(width: 4),
@@ -4468,26 +4532,26 @@ height: 46,
                           children: [
                             if (_sortByPaidDate)
                               Text(
-                                'Thu: ${_currency.format(_dayRevenue(entry.value))}',
+                                'Thu: ${_currency.format(_dayRevenue(item.value))}',
                                 style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 12, color: Color(0xFF2563EB)),
                               ),
                             Text(
-                              'Tổng số đơn: ${entry.value.length}',
+                              'Tổng số đơn: ${item.value.length}',
                               style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 12, color: Colors.black54),
                             ),
                           ],
                         ),
                       ],
                     ),
-                  ),
-                  for (final order in entry.value)
-                    _buildOrderTile(
-                      order,
-                      customerNames[order.customerId] ?? '',
-                      customerPhones[order.customerId] ?? '',
-                    ),
-                ],
-              ],
+                  );
+                }
+                final order = item as RepairOrder;
+                return _buildOrderTile(
+                  order,
+                  customerNames[order.customerId] ?? '',
+                  customerPhones[order.customerId] ?? '',
+                );
+              },
             ),
           );
         },

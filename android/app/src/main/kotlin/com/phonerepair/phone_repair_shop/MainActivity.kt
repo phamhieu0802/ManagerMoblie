@@ -20,7 +20,8 @@ class MainActivity : FlutterActivity() {
     private var pendingSave: PendingSave? = null
 
     private class PendingSave(
-        val bytes: ByteArray,
+        val bytes: ByteArray?,
+        val sourcePath: String?,
         val fileName: String,
         val result: MethodChannel.Result
     )
@@ -34,11 +35,23 @@ class MainActivity : FlutterActivity() {
             when (call.method) {
                 "savePdf" -> {
                     val bytes = call.argument<ByteArray>("bytes")
+                    val sourcePath = call.argument<String>("sourcePath")
                     val fileName = call.argument<String>("fileName") ?: "S1A.pdf"
-                    if (bytes == null) {
-                        result.error("bad_args", "bytes is null", null)
+                    if (bytes == null && sourcePath == null) {
+                        result.error("bad_args", "bytes and sourcePath are null", null)
                     } else {
-                        launchCreateDocument(bytes, fileName, result)
+                        launchCreateDocument(bytes, sourcePath, fileName, "application/pdf", result)
+                    }
+                }
+                "saveFile" -> {
+                    val bytes = call.argument<ByteArray>("bytes")
+                    val sourcePath = call.argument<String>("sourcePath")
+                    val fileName = call.argument<String>("fileName") ?: "backup.json"
+                    val mimeType = call.argument<String>("mimeType") ?: "application/octet-stream"
+                    if (bytes == null && sourcePath == null) {
+                        result.error("bad_args", "bytes and sourcePath are null", null)
+                    } else {
+                        launchCreateDocument(bytes, sourcePath, fileName, mimeType, result)
                     }
                 }
                 else -> result.notImplemented()
@@ -215,14 +228,16 @@ class MainActivity : FlutterActivity() {
     }
 
     private fun launchCreateDocument(
-        bytes: ByteArray,
+        bytes: ByteArray?,
+        sourcePath: String?,
         fileName: String,
+        mimeType: String,
         result: MethodChannel.Result
     ) {
-        pendingSave = PendingSave(bytes, fileName, result)
+        pendingSave = PendingSave(bytes, sourcePath, fileName, result)
         val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
             addCategory(Intent.CATEGORY_OPENABLE)
-            type = "application/pdf"
+            type = mimeType
             putExtra(Intent.EXTRA_TITLE, fileName)
         }
         try {
@@ -245,7 +260,13 @@ class MainActivity : FlutterActivity() {
         val uri: Uri = data.data!!
         try {
             contentResolver.openOutputStream(uri)?.use { out ->
-                out.write(pending.bytes)
+                if (pending.sourcePath != null) {
+                    java.io.FileInputStream(java.io.File(pending.sourcePath)).use { input ->
+                        input.copyTo(out)
+                    }
+                } else if (pending.bytes != null) {
+                    out.write(pending.bytes)
+                }
             } ?: run {
                 pending.result.error("write_failed", "Không thể mở file để ghi.", null)
                 return

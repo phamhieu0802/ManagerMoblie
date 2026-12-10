@@ -1,9 +1,11 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:isolate';
 import 'dart:typed_data';
 
 import 'package:file_selector/file_selector.dart';
 import 'package:flutter/foundation.dart' show kIsWeb, defaultTargetPlatform, TargetPlatform;
+import 'package:flutter/services.dart' show MethodChannel;
 import 'package:path_provider/path_provider.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
@@ -34,7 +36,9 @@ class CloudBackupInfo {
 /// - Xuất toàn bộ dữ liệu của cửa hàng ra file JSON (lưu máy) hoặc đẩy lên
 ///   Supabase Storage bucket "backups".
 /// - Khôi phục qua RPC `restore_store_data` (security definer, chạy atomic
-///   trong 1 transaction — lỗi giữa chừng thì hoàn tác toàn bộ).
+///   trong 1 transaction — lỗi giữa chừng thì hoàn tác toàn bộ). Nếu dữ liệu
+///   quá lớn khiến RPC vượt timeout/payload limit, tự động chuyển sang khôi phục
+///   theo từng lô (batch) sau khi dọn sạch dữ liệu cũ.
 class BackupController {
   static const List<String> _businessTables = [
     'customers',
@@ -55,7 +59,28 @@ class BackupController {
     'profiles',
   ];
 
-  static const int _inFilterBatchSize = 50;
+  /// Thứ tự chèn bảng thỏa mãn ràng buộc khóa ngoại khi khôi phục theo lô.
+  static const List<String> _restoreTableOrder = [
+    'part_categories',
+    'customers',
+    'cash_accounts',
+    'debts',
+    'repair_orders',
+    'repair_order_status_history',
+    'inventory_parts',
+    'inventory_transactions',
+    'stock_counts',
+    'debt_transactions',
+    'transactions',
+    'salary_payments',
+    'qr_codes',
+    'notifications',
+    'employee_invites',
+  ];
+
+  static const int _insertBatchSize = 300;
+  static const MethodChannel _saveFileChannel =
+      MethodChannel('com.phonerepair.phone_repair_shop/save_file');
 
   static Future<Map<String, dynamic>> buildPayload({
     required String storeId,
@@ -69,25 +94,24 @@ class BackupController {
           final orderIds = (data['repair_orders'] ?? const [])
               .map((r) => r['id'])
               .whereType<String>()
-              .toList();
+              .toSet();
           if (orderIds.isEmpty) {
             data[table] = [];
             continue;
           }
-          final allRows = <Map<String, dynamic>>[];
-          for (var i = 0; i < orderIds.length; i += _inFilterBatchSize) {
-            final batch = orderIds.sublist(i, (i + _inFilterBatchSize).clamp(0, orderIds.length));
-            final res = await SupabaseService.fetchAllPages((from, to) {
-              return SupabaseService.client
-                  .from(table)
-                  .select()
-                  .inFilter('repair_order_id', batch)
-                  .order('id', ascending: true)
-                  .range(from, to);
-            });
-            allRows.addAll(res);
-          }
-          data[table] = allRows;
+          // RLS của repair_order_status_history đã giới hạn theo cửa hàng qua
+          // repair_orders. Lấy thẳng toàn bộ các trang (order theo id) rồi lọc
+          // theo orderIds để tránh hàng trăm request inFilter tuần tự khi >1000 đơn.
+          final allRows = await SupabaseService.fetchAllPages((from, to) {
+            return SupabaseService.client
+                .from(table)
+                .select()
+                .order('id', ascending: true)
+                .range(from, to);
+          });
+          data[table] = allRows
+              .where((r) => orderIds.contains(r['repair_order_id']))
+              .toList();
           continue;
         }
         final rows = await SupabaseService.fetchAllPages((from, to) {
@@ -129,24 +153,60 @@ class BackupController {
           defaultTargetPlatform == TargetPlatform.linux ||
           defaultTargetPlatform == TargetPlatform.macOS);
 
-  /// Lưu backup ra file JSON. Trả về đường dẫn file đã lưu.
-  /// Trên desktop mở hộp thoại chọn nơi lưu; trên mobile lưu vào thư mục
-  /// Documents của app (hiển thị đường dẫn cho người dùng biết).
+  static Future<Uint8List> _encodePrettyJsonBytes(Map<String, dynamic> payload) {
+    return Isolate.run(() {
+      final json = const JsonEncoder.withIndent('  ').convert(payload);
+      return Uint8List.fromList(utf8.encode(json));
+    });
+  }
+
+  static Future<Uint8List> _encodeCompactJsonBytes(Map<String, dynamic> payload) {
+    return Isolate.run(() {
+      final json = jsonEncode(payload);
+      return Uint8List.fromList(utf8.encode(json));
+    });
+  }
+
+  /// Lưu backup ra file JSON. Trả về đường dẫn / tên file đã lưu.
+  /// Trên desktop mở hộp thoại chọn nơi lưu; trên Android mở trình chọn nơi
+  /// lưu hệ thống (SAF); trên nền tảng khác lưu vào Documents của app.
   static Future<String> saveToLocalFile(Map<String, dynamic> payload) async {
-    final json = const JsonEncoder.withIndent('  ').convert(payload);
+    final bytes = await _encodePrettyJsonBytes(payload);
+    final fileName = 'backup_${_timestampName()}.json';
     if (_isDesktop) {
       final location = await getSaveLocation(
-        suggestedName: 'backup_${_timestampName()}.json',
+        suggestedName: fileName,
         acceptedTypeGroups: const [XTypeGroup(label: 'JSON', extensions: ['json'])],
       );
       if (location == null) throw const BackupException('Đã hủy lưu file.');
       final file = File(location.path);
-      await file.writeAsBytes(Uint8List.fromList(utf8.encode(json)), flush: true);
+      await file.writeAsBytes(bytes, flush: true);
       return file.path;
     }
+    if (!kIsWeb && Platform.isAndroid) {
+      final tmpDir = await getTemporaryDirectory();
+      final tmpFile = File('${tmpDir.path}${Platform.pathSeparator}$fileName');
+      await tmpFile.writeAsBytes(bytes, flush: true);
+      String? saved;
+      try {
+        saved = await _saveFileChannel.invokeMethod<String>('saveFile', {
+          'sourcePath': tmpFile.path,
+          'fileName': fileName,
+          'mimeType': 'application/json',
+        });
+      } finally {
+        if (tmpFile.existsSync()) {
+          try {
+            await tmpFile.delete();
+          } catch (_) {}
+        }
+      }
+      if (saved == null) throw const BackupException('Đã hủy lưu file.');
+      return saved;
+    }
     final dir = await getApplicationDocumentsDirectory();
-    final file = File('${dir.path}${Platform.pathSeparator}backup_${_timestampName()}.json');
-    await file.writeAsString(json, flush: true);
+    final file = File('${dir.path}${Platform.pathSeparator}$fileName');
+    await file.writeAsBytes(bytes, flush: true);
     return file.path;
   }
 
@@ -157,10 +217,23 @@ class BackupController {
     );
     if (file == null) return null;
     final bytes = await file.readAsBytes();
-    return _decodePayload(utf8.decode(bytes));
+    return _decodePayloadBytes(bytes);
   }
 
-  /// Kiểm tra + khôi phục dữ liệu từ payload qua RPC.
+  static bool _isLargePayloadOrTimeoutError(Object e) {
+    final msg = e.toString().toLowerCase();
+    return msg.contains('57014') ||
+        msg.contains('statement timeout') ||
+        msg.contains('timed out') ||
+        msg.contains('timeoutexception') ||
+        msg.contains('504') ||
+        msg.contains('413') ||
+        msg.contains('payload too large') ||
+        msg.contains('request entity too large');
+  }
+
+  /// Kiểm tra + khôi phục dữ liệu từ payload qua RPC atomic; tự động fallback
+  /// sang khôi phục theo lô nếu dữ liệu quá lớn vượt timeout/giới hạn RPC.
   static Future<void> restoreFromPayload(
     Map<String, dynamic> payload, {
     required String storeId,
@@ -177,14 +250,70 @@ class BackupController {
         '($currentCode). Không thể khôi phục nhầm sang cửa hàng khác.',
       );
     }
-    final data = payload['data'];
-    if (data is! Map) {
+    final rawData = payload['data'];
+    if (rawData is! Map) {
       throw const BackupException('File backup thiếu dữ liệu.');
     }
-    await SupabaseService.client.rpc('restore_store_data', params: {
-      'p_store_id': storeId,
-      'p_data': data,
+    final data = Map<String, dynamic>.from(rawData);
+
+    try {
+      await SupabaseService.withRetryOnAuthError(() {
+        return SupabaseService.client.rpc('restore_store_data', params: {
+          'p_store_id': storeId,
+          'p_data': data,
+        });
+      });
+    } catch (e) {
+      if (!_isLargePayloadOrTimeoutError(e)) rethrow;
+      AppLogger.instance.warning(
+        'restore_store_data vuot gioi han RPC, chuyen sang khoi phuc theo lo',
+        category: 'backup',
+        data: {'error': '$e'},
+      );
+      await _restoreInBatches(storeId: storeId, data: data);
+    }
+  }
+
+  static Future<void> _restoreInBatches({
+    required String storeId,
+    required Map<String, dynamic> data,
+  }) async {
+    await SupabaseService.withRetryOnAuthError(() {
+      return SupabaseService.client.rpc('clear_store_data', params: {
+        'p_store_id': storeId,
+      });
     });
+
+    final orderRows = (data['repair_orders'] as List?) ?? const [];
+    final validOrderIds = orderRows
+        .whereType<Map>()
+        .map((r) => r['id'])
+        .whereType<String>()
+        .toSet();
+
+    for (final table in _restoreTableOrder) {
+      final rawList = data[table];
+      if (rawList is! List || rawList.isEmpty) continue;
+      var rows = rawList
+          .whereType<Map>()
+          .map((r) => Map<String, dynamic>.from(r))
+          .toList();
+      if (table == 'repair_order_status_history') {
+        rows = rows
+            .where((r) => validOrderIds.contains(r['repair_order_id']))
+            .toList();
+      } else {
+        rows = rows.map((r) => {...r, 'store_id': storeId}).toList();
+      }
+      if (rows.isEmpty) continue;
+
+      for (var i = 0; i < rows.length; i += _insertBatchSize) {
+        final batch = rows.sublist(i, (i + _insertBatchSize).clamp(0, rows.length));
+        await SupabaseService.withRetryOnAuthError(() {
+          return SupabaseService.client.from(table).insert(batch);
+        });
+      }
+    }
   }
 
   /// Sao lưu lên đám mây. Trả về tên file đã lưu trên Storage.
@@ -196,15 +325,15 @@ class BackupController {
     final payload = await buildPayload(storeId: storeId, storeCode: storeCode, storeName: storeName);
     final fileName = 'backup_${_timestampName()}.json';
     final path = '$storeId/$fileName';
-    final bytes = Uint8List.fromList(utf8.encode(jsonEncode(payload)));
+    final bytes = await _encodeCompactJsonBytes(payload);
     try {
-      await SupabaseService.client.storage
-          .from(kBackupBucket)
-          .uploadBinary(
-            path,
-            bytes,
-            fileOptions: const FileOptions(contentType: 'application/json'),
-          );
+      await SupabaseService.withRetryOnAuthError(() {
+        return SupabaseService.client.storage.from(kBackupBucket).uploadBinary(
+              path,
+              bytes,
+              fileOptions: const FileOptions(contentType: 'application/json', upsert: true),
+            );
+      });
     } catch (e) {
       throw BackupException('Lỗi upload lên Storage ($path, ${bytes.length} bytes): $e');
     }
@@ -213,12 +342,15 @@ class BackupController {
   }
 
   static Future<List<CloudBackupInfo>> listCloudBackups(String storeId) async {
-    final items = await SupabaseService.client.storage.from(kBackupBucket).list(
-          path: storeId,
-          searchOptions: SearchOptions(
-            sortBy: SortBy(column: 'created_at', order: 'desc'),
-          ),
-        );
+    final items = await SupabaseService.withRetryOnAuthError(() {
+      return SupabaseService.client.storage.from(kBackupBucket).list(
+            path: storeId,
+            searchOptions: const SearchOptions(
+              limit: 1000,
+              sortBy: SortBy(column: 'created_at', order: 'desc'),
+            ),
+          );
+    });
     return items
         .map((f) => CloudBackupInfo(
               fileName: f.name,
@@ -228,28 +360,39 @@ class BackupController {
   }
 
   static Future<Map<String, dynamic>> downloadCloudBackup(String storeId, String fileName) async {
-    final bytes = await SupabaseService.client.storage
-        .from(kBackupBucket)
-        .download('$storeId/$fileName');
-    return _decodePayload(utf8.decode(bytes));
+    final bytes = await SupabaseService.withRetryOnAuthError(() {
+      return SupabaseService.client.storage
+          .from(kBackupBucket)
+          .download('$storeId/$fileName');
+    });
+    return _decodePayloadBytes(bytes);
   }
 
   static Future<void> deleteCloudBackup(String storeId, String fileName) async {
-    await SupabaseService.client.storage.from(kBackupBucket).remove(['$storeId/$fileName']);
+    await SupabaseService.withRetryOnAuthError(() {
+      return SupabaseService.client.storage.from(kBackupBucket).remove(['$storeId/$fileName']);
+    });
   }
 
   /// Xóa TOÀN BỘ dữ liệu nghiệp vụ của cửa hàng (atomic, qua RPC).
   /// Không xóa tài khoản đăng nhập, không xóa store, không xóa file backup.
   static Future<void> clearStoreData(String storeId) async {
-    await SupabaseService.client.rpc('clear_store_data', params: {
-      'p_store_id': storeId,
+    await SupabaseService.withRetryOnAuthError(() {
+      return SupabaseService.client.rpc('clear_store_data', params: {
+        'p_store_id': storeId,
+      });
     });
     try {
       const photosBucket = 'repair-photos';
-      final files = await SupabaseService.client.storage.from(photosBucket).list(path: storeId);
-      if (files.isNotEmpty) {
+      const batchLimit = 1000;
+      while (true) {
+        final files = await SupabaseService.client.storage
+            .from(photosBucket)
+            .list(path: storeId, searchOptions: const SearchOptions(limit: batchLimit));
+        if (files.isEmpty) break;
         final paths = files.map((f) => '$storeId/${f.name}').toList();
         await SupabaseService.client.storage.from(photosBucket).remove(paths);
+        if (files.length < batchLimit) break;
       }
     } catch (e) {
       AppLogger.instance.warning('Xoa anh repair-photos that bai', category: 'backup', data: {'error': '$e'});
@@ -258,7 +401,9 @@ class BackupController {
 
   /// Giữ tối đa [kMaxCloudBackups] bản gần nhất, xóa các bản cũ hơn.
   static Future<void> _pruneCloudBackups(String storeId) async {
-    final items = await SupabaseService.client.storage.from(kBackupBucket).list(path: storeId);
+    final items = await SupabaseService.client.storage
+        .from(kBackupBucket)
+        .list(path: storeId, searchOptions: const SearchOptions(limit: 1000));
     if (items.length <= kMaxCloudBackups) return;
     final sorted = List.of(items)
       ..sort((a, b) => (b.createdAt ?? '').compareTo(a.createdAt ?? ''));
@@ -267,6 +412,10 @@ class BackupController {
         .map((f) => '$storeId/${f.name}')
         .toList();
     await SupabaseService.client.storage.from(kBackupBucket).remove(toRemove);
+  }
+
+  static Future<Map<String, dynamic>> _decodePayloadBytes(Uint8List bytes) {
+    return Isolate.run(() => _decodePayload(utf8.decode(bytes)));
   }
 
   static Map<String, dynamic> _decodePayload(String text) {
@@ -297,10 +446,10 @@ class BackupController {
     required String storeName,
   }) async {
     final payload = await buildPayload(storeId: storeId, storeCode: storeCode, storeName: storeName);
-    final json = const JsonEncoder.withIndent('  ').convert(payload);
+    final bytes = await _encodePrettyJsonBytes(payload);
     final dir = await _localBackupDir();
     final file = File('${dir.path}${Platform.pathSeparator}backup_${_timestampName()}.json');
-    await file.writeAsBytes(Uint8List.fromList(utf8.encode(json)), flush: true);
+    await file.writeAsBytes(bytes, flush: true);
     await _pruneLocalBackups();
     return file.path;
   }
@@ -320,7 +469,7 @@ class BackupController {
     final dir = await _localBackupDir();
     final file = File('${dir.path}${Platform.pathSeparator}$fileName');
     if (!file.existsSync()) return null;
-    return _decodePayload(utf8.decode(await file.readAsBytes()));
+    return _decodePayloadBytes(await file.readAsBytes());
   }
 
   static Future<void> deleteLocalBackup(String fileName) async {
