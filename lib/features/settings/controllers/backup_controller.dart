@@ -77,26 +77,37 @@ class BackupController {
           final allRows = <Map<String, dynamic>>[];
           for (var i = 0; i < orderIds.length; i += _inFilterBatchSize) {
             final batch = orderIds.sublist(i, (i + _inFilterBatchSize).clamp(0, orderIds.length));
-            final res = await SupabaseService.client
-                .from(table)
-                .select()
-                .inFilter('repair_order_id', batch);
-            allRows.addAll(List<Map<String, dynamic>>.from(res));
+            final res = await SupabaseService.fetchAllPages((from, to) {
+              return SupabaseService.client
+                  .from(table)
+                  .select()
+                  .inFilter('repair_order_id', batch)
+                  .order('id', ascending: true)
+                  .range(from, to);
+            });
+            allRows.addAll(res);
           }
           data[table] = allRows;
           continue;
         }
-        final res = await SupabaseService.client.from(table).select().eq('store_id', storeId);
-        var rows = List<Map<String, dynamic>>.from(res);
+        final rows = await SupabaseService.fetchAllPages((from, to) {
+          return SupabaseService.client
+              .from(table)
+              .select()
+              .eq('store_id', storeId)
+              .order('id', ascending: true)
+              .range(from, to);
+        });
+        var stored = rows;
         if (table == 'transactions') {
-          rows = rows.map((r) {
+          stored = stored.map((r) {
             if (r['transaction_date'] == null && r['created_at'] != null) {
               return {...r, 'transaction_date': r['created_at']};
             }
             return r;
           }).toList();
         }
-        data[table] = rows;
+        data[table] = stored;
       } catch (e) {
         throw BackupException('Lỗi khi sao lưu bảng "$table": $e');
       }

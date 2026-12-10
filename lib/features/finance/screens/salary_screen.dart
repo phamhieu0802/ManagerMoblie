@@ -115,28 +115,40 @@ class _SalaryViewState extends State<SalaryView> {
 
       await _loadPaidState(storeId);
 
-      final orders = await SupabaseService.client
-          .from('repair_orders')
-          .select('id, technician_id, repaired_by, received_by, final_cost, estimated_cost, status, delivered_at')
-          .eq('store_id', storeId)
-          .eq('status', 'delivered')
-          .isFilter('deleted_at', null)
-          .or('payment_method.neq.debt,payment_method.is.null')
-          .gte('delivered_at', _period.start.toIso8601String())
-          .lt('delivered_at', _period.end.toIso8601String());
+      final allOrders = await SupabaseService.fetchAllPages((from, to) {
+        return SupabaseService.client
+            .from('repair_orders')
+            .select('id, technician_id, repaired_by, received_by, final_cost, estimated_cost, status, delivered_at')
+            .eq('store_id', storeId)
+            .eq('status', 'delivered')
+            .isFilter('deleted_at', null)
+            .or('payment_method.neq.debt,payment_method.is.null')
+            .gte('delivered_at', _period.start.toIso8601String())
+            .lt('delivered_at', _period.end.toIso8601String())
+            .order('delivered_at', ascending: true)
+            .order('id', ascending: true)
+            .range(from, to);
+      });
 
-      final allOrders = List<Map<String, dynamic>>.from(orders as List);
-
-      // Lấy chi phí linh kiện
+      // Lấy chi phí linh kiện. inFilter và max-rows đều cắt khi quá 1000 phiếu.
       final orderIds = allOrders.map((o) => o['id'] as String).toList();
       Map<String, num> partsCost = {};
       if (orderIds.isNotEmpty) {
-        final txRows = await SupabaseService.client
-            .from('inventory_transactions')
-            .select('repair_order_id, quantity, inventory_parts(unit_cost)')
-            .eq('type', 'out')
-            .inFilter('repair_order_id', orderIds);
-        for (final r in txRows as List) {
+        const idBatch = 50;
+        final txRows = <Map<String, dynamic>>[];
+        for (var i = 0; i < orderIds.length; i += idBatch) {
+          final batch = orderIds.sublist(i, (i + idBatch).clamp(0, orderIds.length));
+          txRows.addAll(await SupabaseService.fetchAllPages((from, to) {
+            return SupabaseService.client
+                .from('inventory_transactions')
+                .select('id, repair_order_id, quantity, inventory_parts(unit_cost)')
+                .eq('type', 'out')
+                .inFilter('repair_order_id', batch)
+                .order('id', ascending: true)
+                .range(from, to);
+          }));
+        }
+        for (final r in txRows) {
           final oid = r['repair_order_id'] as String?;
           if (oid == null) continue;
           final unitCost = (r['inventory_parts'] as Map?)?['unit_cost'] as num? ?? 0;
@@ -856,31 +868,36 @@ class _ReportSectionState extends State<ReportSection> {
           .single();
       final storeId = profile['store_id'];
 
-      dynamic query = SupabaseService.client
-          .from('repair_orders')
-          .select('code, delivered_at, estimated_cost, final_cost, payment_method, status')
-          .eq('store_id', storeId)
-          .eq('status', 'delivered')
-          .isFilter('deleted_at', null)
-          .or('payment_method.neq.debt,payment_method.is.null');
+      // PostgREST cắt mỗi request ở 1000 dòng. Không phân trang thì xem trước
+      // và file S1A sót mọi phiếu sau mốc đó.
+      final rows = await SupabaseService.fetchAllPages((from, to) {
+        dynamic query = SupabaseService.client
+            .from('repair_orders')
+            .select('id, code, delivered_at, estimated_cost, final_cost, payment_method, status')
+            .eq('store_id', storeId)
+            .eq('status', 'delivered')
+            .isFilter('deleted_at', null)
+            .or('payment_method.neq.debt,payment_method.is.null');
 
-      if (_month != null) {
-        final from = DateTime(_year, _month!, 1);
-        final to = DateTime(_year, _month! + 1, 1);
-        query = query
-            .gte('delivered_at', from.toIso8601String())
-            .lt('delivered_at', to.toIso8601String());
-      } else {
-        final from = DateTime(_year, 1, 1);
-        final to = DateTime(_year + 1, 1, 1);
-        query = query
-            .gte('delivered_at', from.toIso8601String())
-            .lt('delivered_at', to.toIso8601String());
-      }
+        if (_month != null) {
+          final start = DateTime(_year, _month!, 1);
+          final end = DateTime(_year, _month! + 1, 1);
+          query = query
+              .gte('delivered_at', start.toIso8601String())
+              .lt('delivered_at', end.toIso8601String());
+        } else {
+          final start = DateTime(_year, 1, 1);
+          final end = DateTime(_year + 1, 1, 1);
+          query = query
+              .gte('delivered_at', start.toIso8601String())
+              .lt('delivered_at', end.toIso8601String());
+        }
 
-      query = query.order('delivered_at', ascending: true);
-
-      final rows = await query;
+        return query
+            .order('delivered_at', ascending: true)
+            .order('id', ascending: true)
+            .range(from, to);
+      });
 
       final orderList = (rows as List).map((r) => <String, dynamic>{
         'code': r['code'],

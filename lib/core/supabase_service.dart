@@ -124,6 +124,26 @@ class SupabaseService {
         msg.contains('invalid jwt');
   }
 
+  /// PostgREST cắt mỗi request ở max-rows (mặc định 1000). Query không phân
+  /// trang sẽ sót mọi dòng sau mốc đó.
+  static const int postgrestPageSize = 1000;
+
+  /// Lặp `.range` cho tới khi một trang ngắn hơn [pageSize]. [buildPage] phải
+  /// gắn `order` ổn định rồi `.range(from, to)` (to inclusive).
+  static Future<List<Map<String, dynamic>>> fetchAllPages(
+    Future<dynamic> Function(int from, int to) buildPage, {
+    int pageSize = postgrestPageSize,
+  }) async {
+    final all = <Map<String, dynamic>>[];
+    for (var offset = 0; offset < 1000000; offset += pageSize) {
+      final page = await buildPage(offset, offset + pageSize - 1);
+      final rows = List<Map<String, dynamic>>.from(page as List);
+      all.addAll(rows);
+      if (rows.length < pageSize) break;
+    }
+    return all;
+  }
+
   /// Thực thi query, tự động refresh + retry 1 lần nếu lỗi auth.
   static Future<T> withRetryOnAuthError<T>(Future<T> Function() fn) async {
     try {
